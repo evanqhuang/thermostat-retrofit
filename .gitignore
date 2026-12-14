@@ -1,0 +1,11 @@
+secrets.yaml
+.env*
+.esphome/
+__pycache__/
+.DS_Store
+*.csv
+*.json
+*.bin
+*.log
+*.gcode*
+phone-login.txt

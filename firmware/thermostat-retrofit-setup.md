@@ -1,0 +1,104 @@
+# Thermostat retrofit setup
+
+This starter firmware targets a classic ESP32 DevKit driving an assumed 5 V 28BYJ-48 through a ULN2003 board and an external module 0.8 rack driven by an 18-tooth pinion. The pinion pitch radius is nominally 7.2 mm. At about 4096 motor half-steps per revolution, one turn advances the rack about 45 mm. Calibration has no preset travel limits. Watch the rack at all times while teaching the two marks. The local control page opens directly on your phone. Anyone who can reach it can move the arm and change calibration. Keep it on a trusted network and do not forward its port to the internet. It has no Home Assistant API and restores step counts without homing. The dial setting uses the two manually taught rack positions. The D32 probe supplies room feedback when **Auto** is enabled. The physical heat/cool selector stays manual.
+
+## Room temperature
+
+With the controller powered off, connect the two leads of a bare NTC thermistor between **D32 (GPIO32)** and **GND**. Either lead can go to either pin. This build enables the ESP32's internal pull-up after analog setup. Leave the probe away from heat from the boards and motor. No separate resistor or power lead is needed for this configuration.
+
+Open [the thermostat controls](http://thermostat.local/) and expand **Room sensor**. The ≈ symbol marks an estimate based on a 100 kΩ NTC at 25°C, beta 3950 K, a nominal 45 kΩ pull-up and 3.3 V. These are assumptions about the salvaged sensor and board.
+
+To improve the estimate, put a known thermometer beside the probe and let both readings settle. Enter the thermometer reading in °F and tap **Match reading**. Allow five seconds for storage before disconnecting power. The ESP32 stores the reference and probe voltage separately from the rack calibration. This corrects the reading near the reference temperature. Accuracy farther away still depends on the sensor curve and pull-up. Choose **Clear room reference** if you replace the sensor.
+
+**Check D32** indicates a voltage near either end of the input range. Expand the row to see the voltage, then check the wiring with power removed. **Match probe** means the voltage is measurable but the calculated temperature is outside the expected range. Manual dial controls and the original dial schedule remain independent of the probe when Auto is off.
+
+## Auto and learning
+
+Open [the phone controls](http://thermostat.local/). Auto starts off on first installation. Check that the pointer is engaged and the thermometer match is current before you enable it. A single match near 70°F leaves more uncertainty at 56°F. A loose fork, a bad probe location or a wrong heat/cool selection can all produce misleading feedback.
+
+- **Off** lets you set the dial directly. The schedule also sets the dial directly. **Stop Auto** or switching Auto off stops automatic movement and leaves the dial in place. Disable the schedule separately to prevent future scheduled moves.
+- **On** uses the current scheduled temperature as a room target. If the schedule is off, it starts from the current dial setting. Move the **Target** slider and tap **Set target** to override it until the next event. With scheduling disabled, the override remains until changed. Enable or edit the schedule to load the active period's target. Turning on Auto alone does not trigger a large move.
+- Below the graph, open **Mode & learning** and set **Selector** to match the wall switch. Before changing that selector, turn Auto off, check the lever, change both settings, and then re-enable Auto. An outstanding heat request or fault blocks mode changes. None keeps bidirectional corrections without learning.
+
+### Heat
+
+Heat uses the matched room probe. The schedule and temporary overrides set the room target. The wall selector must stay on Heat. The controller estimates the dial position from motor steps and cannot detect the switch, water flow or a slipped fork.
+
+For a **70°F target**, the first request depends on how cold the room is. These are starting estimates for this apartment.
+
+| Room at request | Dial for heat | Dial after heat |
+| --- | --- | --- |
+| 69.5°F | 75°F | 57°F |
+| 69°F | 76°F | 57°F |
+| 68°F | 77°F | 57°F |
+| 67°F or lower | 78°F | 57°F |
+
+- **Start.** Allow 30 seconds after reboot or enabling Auto Heat. The longer average grows from 30 fresh readings to a full minute. Auto waits until the longer and 15-second averages are at least 0.5°F below target and 0.3°F below the cutoff. It waits longer if the 15-second average is more than 0.1°F warmer than the longer average.
+- **Request.** The starting dial is the target plus 5°F plus the shortfall rounded to the nearest degree (ties round down, maximum 3°F). A successful setting for this room temperature can raise that by up to 2°F. The upper limit is 78°F. Auto holds the setting through the request. If warming is less than 0.3°F after 12 minutes, it can try up to 2°F higher once, provided there is room and time for a full second attempt.
+- **Release.** Auto backs off at the target minus the learned early shutoff, using the 15-second average. Auto Heat always releases to **57°F**. Historical dial settings remain visible but cannot override the release position. At targets of 61°F and below, Auto only backs off and reports the dial limit. Changing the target during a request ends it and discards that observation.
+- **Wait.** Auto spaces starts at least eight minutes apart and waits five minutes after commanding release. The timers overlap and the later deadline applies. Rebooting clears these timers. The equipment can still cycle independently.
+
+#### What Auto learns
+
+Expand **Mode & learning** on the [phone controls](http://thermostat.local/). **Room cutoff** shows when Auto will lower the dial. **Early shutoff** shows the difference from target. After lowering the dial, Auto watches the highest 15-second average over five minutes. The advance can change by at most 0.3°F each cycle, up to 1°F total. It is shared across heating targets.
+
+**Learned dial settings** groups results by room temperature rounded to the nearest degree. The Heat column credits the final attempt that was followed by warming. Back off uses the room temperature at release. A setting is credited when the room levels off near target or cools from its peak. The controller still learns how early to release. Counts are per column and room temperature, with the latest successful dial setting shown.
+
+Learning requires a commanded move up, at least 15 seconds at the final setting, 0.2°F of warming, a move down and five uninterrupted minutes with valid readings, unchanged target and expected step count. Counts stop at 99 and learning continues. Settings survive a clean restart. Changing the probe match, restarting calibration or **Reset all learning** clears these records and the early cutoff advance. History remains available.
+
+#### If Auto pauses
+
+If the room has not warmed enough and no retry is possible, the second attempt fails, or total request time reaches 30 minutes, Auto lowers the dial and pauses. The fallback also uses 57°F. Probe or clock loss during a request and interrupted calls found on reboot also cause a downward return and pause when rack alignment and storage allow it. Check the lever, selector, probe and actual heating response before switching Auto off and back on. Turning Auto off, pressing Stop or losing power can leave the lever at its last position.
+
+### Cool and None
+
+Cool and None continue to use one-degree corrections at most every five minutes outside a ±0.5°F band, within four degrees of target and the taught limits. A scheduled event uses the target plus any applicable learned offset. The controller defers a correction if the room moves 0.3°F toward target in three minutes without reversing during the latest minute. Cool can wait for passive warming after backing off.
+
+Cool learns a separate offset at each target after two recoveries with at least 0.3°F of progress and 30 minutes within half a degree of target. Previous Heat offsets remain stored but do not affect adaptive Heat. A probe fault halts automatic corrections. A reset clears both offset tables and the learned heating advance.
+
+## Temperature history
+
+Scroll to **History** on [thermostat.local](http://thermostat.local/). Choose 6h, 24h, 72h or 7d and tap the graph, drag the slider or use the arrow keys. The timestamp, three readings and learning status all refer to the same sample. Times use Eastern time.
+
+- **Room** shows the matched D32 reading in °F. It stays blank when the probe is unavailable or has no reference.
+- **Target** shows the active room target with Auto on, including any temporary override. With Auto off, **Schedule** shows the planned temperature for that time as a reference. With both off, this line is blank.
+- **Dial** is calculated from the current motor step count between the two taught marks. A slipped fork or missed step cannot be detected here.
+- **Learning first cycle** means Auto has yet to finish a suitable heating cycle and the five-minute observation that follows. After that, the graph shows how many cycles Auto has learned from and how early it lowers the dial. Earlier Heat and current Cool entries show learned dial offsets for the selected target once two observations are available. The counter refers to the selected sample.
+
+After clock sync, the ESP32 restores up to seven days of saved history and records one sample each minute, even with the phone disconnected. The most recent hour shows one-minute samples and older readings appear at five-minute intervals. Power outages leave gaps. The chart refreshes once per minute while visible. Each browser also caches up to seven days of viewed readings for each address. Clearing site data clears that browser’s cache only.
+
+The ESP32 automatically saves new readings every five minutes while the rack is idle. A busy rack delays the save until the move finishes. A sudden power loss can drop the last five minutes, or more during a long move or a storage error. If you want to keep the newest readings before unplugging, expand **History & backups**, tap **Save history now**, wait for **History saved** and check **Last saved**. If a save fails, keep the controller powered and check again. Saving the graph does not move the motor or save an unfinished move.
+
+The read-only endpoint [history.csv](http://thermostat.local/history.csv) serves the current device buffer, oldest first, without a header. Columns are Unix seconds, room in tenths of a degree, target or schedule in whole °F, dial in tenths, mode (0 manual, 1 Auto without learning, 2 legacy Heat, 3 Cool, 4 adaptive Heat), offset in tenths or early shutoff in tenths for mode 4, and observation count. A missing value has an empty field. Anyone with access to the controller page can read it.
+
+## Daily schedule
+
+Open [thermostat.local](http://thermostat.local/) and scroll to **Daily schedule**. The initial example is 65°F at 10 PM and 70°F at 7 AM. Scheduling starts switched off.
+
+1. Choose two different times and the temperature for each, from 56°F to 80°F. Pick a lower temperature for **Bedtime** and a higher one for **Wake up**.
+2. Turn the switch on. **Save schedule** appears when you make a change. Tap it to apply your edits. Wait for confirmation. To pause the schedule, switch it off and save again. Your times and temperatures stay in place.
+3. Check the thermostat clock and the next change. The ESP32 uses Eastern time (America/New_York) and synchronizes over the network. If network time is unavailable after boot, opening the page supplies the phone’s time once. A valid device clock ignores later time submissions from browsers. The board runs the schedule every day even with the phone closed. Allow a few seconds after saving before disconnecting power.
+
+Saving a plan does not trigger an immediate dial move. A scheduled move is skipped if the arm is busy, the clock is unsynchronized or calibration is incomplete. In Auto, a probe or storage fault also skips that move. The room target still follows the valid schedule. Missed moves are not replayed. The repeated hour in autumn runs once. In spring the last event skipped by the clock change runs at the jump.
+
+## Unplugging and restarting
+
+For the newest chart readings, save the history as described above. Wait until the controls show **Idle**, then give the board a second to save before unplugging. Allow five seconds after changing the plan, room reference, Auto, target or learning settings. The board remembers the plan, both calibration marks, the dial setting and the last stopped step count. It also remembers a saved 56°F mark during calibration. At startup it sets both step counters to the saved position without driving the motor. The schedule resumes at the next eligible event. A clean restart remembers Auto and learning. If Auto was on, it waits at least 30 seconds before new Heat requests or five minutes before Cool or None corrections and keeps an override only if still in the same scheduled period. Lost rack alignment disables Auto.
+
+Before a move, the board marks the stored position as uncertain. It saves a new position once the motor has stopped. If power fails during that interval or the record is invalid, the controls return to calibration and skip scheduled moves until you teach both marks again. The ESP32 cannot detect a skipped step, a slipped fork or movement by hand. If the pointer no longer matches the display, open **Motor & calibration** and choose **Restart calibration** before using the schedule. This clears the saved alignment.
+
+## Hardware and configuration
+
+- Preserve the existing ULN2003 wiring: inputs A, B, C, and D remain on GPIO19, GPIO18, GPIO17, and GPIO16 respectively. The rack above the pinion reverses motion relative to the old fork at the top of the sector, so the firmware reverses the phase order in software. Do not swap the physical wires.
+- Power the motor/driver from a separate regulated 5 V supply and connect its ground to ESP32 ground. Do not power the motor from an ESP32 GPIO.
+- For a bench clearance check, remove the pinion and manually centre the rack in its 45 mm stroke. Sweep the rack by hand end to end and check for interference; centering is only for this bench check. For installation, with power off and the pinion still disengaged, set the thermostat dial near 56 °F and align the actuator fingers laterally with the 56 °F tab on the left. Confirm this position is within ±22.5 mm of rack midstroke and not against an end stop. Mesh and secure the pinion at that 56 °F alignment, rather than at rack centre. Reconnect power, use fine jogs to finish alignment, and reteach both endpoints. The normal jog remains 96 motor half-steps and Fine remains 12. The controller cannot detect a jam or the end of the rack. Use fine taps near either end.
+- Mount the arm without trapping fingers or risking damage if the stepper stalls. The thermostat geometry is unknown, so keep the motion slow and supervise every calibration jog.
+- Keep `wifi_ssid`, `wifi_password`, `fallback_ap_password` (at least 8 characters), and `thermostat__ota_esphome_key` in a private `secrets.yaml` beside the configuration. Preserve the original key for wireless updates. A new device needs its own random 32-byte key encoded in base64.
+
+## Flash and connect
+
+1. Keep `daily_schedule.h`, `rack_memory.h`, `room_probe.h`, `heat_cycle.h`, `room_control.h`, `temperature_log.h`, `history_flash.h`, `history_server.h`, `control.js` and the YAML together. Install ESPHome 2026.11.3, then compile and flash `thermostat-retrofit.yaml` to the ESP32. The first flash is over USB. For later updates, use encrypted ESPHome OTA from the configured project directory with `esphome run thermostat-retrofit.yaml --device thermostat.local --ota-platform esphome --no-logs`. Browser uploads are disabled on the regular network.
+2. Open `http://thermostat.local/` on your phone or browse to the device's DHCP address. No sign-in is required. If it cannot join Wi-Fi, connect to the `Thermostat-Retrofit-Setup` access point and use the captive page to configure Wi-Fi.
+3. With the pinion not yet coupled to the rack, test **Warmer** and **Cooler** direction. A short tap moves 96 motor half-steps; holding either button for about a quarter second continues motion until release. Fine buttons move 12 half-steps per tap. During both calibration steps, you can tap or hold in either direction, even back past the saved 56°F mark. Once you save 80°F, manual and scheduled moves stay between the two marks.
+4. After meshing at the 56 °F tab, use fine controls to bring the rack pointer exactly to 56 °F without pressing the thermostat end stop, then tap **Save 56°F position**. Saving 56°F sets the step counter to zero. Move to 80°F and save the second position. The counter must be positive to save 80°F. The temperature slider then appears. Choose a value and tap **Set temperature**. Check the pointer at 68°F from both directions.
+5. The live step counter tracks commanded movement. A stall or disconnected motor can still produce a changing count. Releasing a hold sends HoldStop. If updates from the phone stop, the ESP32 checks for a 500 ms timeout every 100 ms. Check the fit with power off before using either direction. Open **Motor & calibration** and tap **Restart calibration** to realign. The page loads directly from the board.

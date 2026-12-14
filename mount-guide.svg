@@ -1,0 +1,39 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1100 590" width="1100" height="590" role="img" aria-labelledby="title desc">
+<title id="title">Which slot takes the key?</title>
+<desc id="desc">Side view of the mount. The key goes through the projecting rail against the front of the guide. Slots alternate high and low. Start with a thin key, then increase thickness to take up slack.</desc>
+<rect width="1100" height="590" fill="#f8f8f5"/>
+<g font-family="Arial,sans-serif" fill="#20384b">
+<text x="40" y="55" font-size="32" font-weight="bold">Find the slot just in front of the guide</text>
+<text x="40" y="95" font-size="20">Left side view    /    Wall to the left, room to the right</text>
+<g transform="translate(440 318) scale(9 -9)">
+  <rect x="-40" y="-9.4" width="59" height="18.8" fill="#18887d"/>
+  <g fill="#f8f8f5">
+    <path d="M-3.6 1.2h3.6v6.6h-3.6z M1.2 1.2h3.6v6.6h-3.6z M6 1.2h3.6v6.6H6z M10.8 1.2h3.6v6.6h-3.6z M-1.2 -7.8h3.6v6.6h-3.6z M3.6 -7.8h3.6v6.6h-3.6z M8.4 -7.8h3.6v6.6H8.4z"/>
+  </g>
+  <rect x="-32.6" y="-12" width="33" height="24" rx=".5" fill="#425468"/>
+  <path d="M-24 -5h2.7v10H-24z M-18 -5h2.7v10H-18z" fill="#26394c"/>
+  <path d="M.4 -10.1h2v11.2h-2z" fill="#f99130" stroke="#a95116" stroke-width=".16"/>
+</g>
+<path d="M269 319L232 163H90" stroke="#415365" stroke-width="2" fill="none"/>
+<circle cx="269" cy="319" r="5" fill="#eee"/>
+<text x="90" y="148" font-size="18">Old holes stay empty outside</text>
+<path d="M454 351v104H338" stroke="#b6550e" stroke-width="2" fill="none"/>
+<circle cx="454" cy="351" r="4" fill="#fff"/>
+<text x="154" y="462" font-size="20" font-weight="bold" fill="#aa4b0e">Key against face</text>
+<text x="161" y="363" font-size="20" fill="white">Guide</text>
+<text x="482" y="211" font-size="18" font-weight="bold" fill="#08766e">Rail end</text>
+<g font-size="20">
+  <text x="675" y="167" font-weight="bold">1   Check both rows</text>
+  <text x="704" y="201">Start at the guide face. Choose</text>
+  <text x="704" y="228">the first opening that will take</text>
+  <text x="704" y="255">a thin key without force.</text>
+  <text x="675" y="308" font-weight="bold">2   Insert from the outside</text>
+  <text x="704" y="342">Push the two tips through the rail</text>
+  <text x="704" y="369">toward the motor until they catch.</text>
+  <text x="675" y="422" font-weight="bold">3   Take up play</text>
+  <text x="704" y="456">Try a thicker key in that slot.</text>
+  <text x="704" y="483">Each step closes the gap 0.4 mm.</text>
+</g>
+<path d="M40 517H1060" stroke="#bac8cc"/>
+<text x="40" y="558" font-size="19">Example shown with a 2.0 mm key. Use one key per side. Keep both top hooks seated.</text>
+</g></svg>

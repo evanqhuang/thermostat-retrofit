@@ -1,0 +1,581 @@
+substitutions:
+  name: thermostat
+  friendly_name: Thermostat Retrofit
+  # Rack above the pinion reverses motion versus the previous sector layout.
+  motor_pin_a: GPIO16
+  motor_pin_b: GPIO17
+  motor_pin_c: GPIO18
+  motor_pin_d: GPIO19
+
+esphome:
+  name: ${name}
+  friendly_name: ${friendly_name}
+  includes:
+    - daily_schedule.h
+    - rack_memory.h
+    - room_probe.h
+    - heat_cycle.h
+    - room_control.h
+    - temperature_log.h
+    - history_flash.h
+    - history_server.h
+  on_boot:
+    - priority: 500
+      then:
+        - lambda: |-
+            const auto saved = thermostat::rack.load();
+            if (!saved) return;
+            // Set both counters in one callback so the first loop stays idle.
+            id(motor).report_position(saved->position);
+            id(motor).set_target(saved->position);
+            id(travel_span) = saved->span;
+            id(setpoint_value) = saved->dial;
+            id(calibration_stage) = saved->stage;
+    # ADC channel setup disables both pulls. Enable the weak pull-up afterwards,
+    # independently of whether the rack has been calibrated.
+    - priority: 490
+      then:
+        - lambda: |-
+            id(probe_ready) = gpio_pullup_en(GPIO_NUM_32) == ESP_OK;
+            if (!thermostat::in_range(id(room_goal)) || id(calibration_stage) != 2 ||
+                id(travel_span) <= 0) id(room_goal) = 0;
+            if (id(room_goal)) thermostat::regulator.resume(millis());
+            esphome::web_server_base::global_web_server_base->add_handler(&thermostat::history_server);
+
+esp32:
+  board: esp32dev
+  framework:
+    type: esp-idf
+
+logger:
+
+time:
+  - platform: sntp
+    id: local_clock
+    timezone: America/New_York
+
+preferences:
+  flash_write_interval: 3s
+
+ota:
+  - platform: esphome
+    encryption:
+      key: !secret thermostat__ota_esphome_key
+
+wifi:
+  ssid: !secret wifi_ssid
+  password: !secret wifi_password
+  # Keep the synchronized clock and manual calibration during Wi-Fi outages.
+  reboot_timeout: 0s
+  ap:
+    ssid: "Thermostat-Retrofit-Setup"
+    password: !secret fallback_ap_password
+
+captive_portal:
+
+web_server:
+  port: 80
+  # Keep uploads off the login-free controls even with captive_portal enabled.
+  ota: false
+  version: 3
+  js_url: ""
+  js_include: control.js
+
+globals:
+  # Enabled, bedtime minute, bedtime F, wake minute, wake F. Off by default.
+  - id: schedule_settings
+    type: std::string
+    restore_value: yes
+    max_restore_data_length: 17
+    initial_value: '"0,1320,65,420,70"'
+  # 0 = teach 56 F next, 1 = teach 80 F next, 2 = calibrated.
+  - id: calibration_stage
+    type: int
+    restore_value: no
+    initial_value: "0"
+  - id: travel_span
+    type: int
+    restore_value: no
+    initial_value: "0"
+  - id: setpoint_value
+    type: float
+    restore_value: no
+    initial_value: "thermostat::low_f"
+  - id: hold_active
+    type: bool
+    restore_value: no
+    initial_value: "false"
+  - id: hold_last_keepalive
+    type: uint32_t
+    restore_value: no
+    initial_value: "0"
+  - id: probe_ready
+    type: bool
+    restore_value: no
+    initial_value: "false"
+  - id: room_reference
+    type: 'std::array<uint16_t, 2>'
+    restore_value: yes
+    initial_value: 'std::array<uint16_t, 2>{}'
+
+  # Zero keeps the original manual/scheduled dial mode.
+  - id: room_goal
+    type: int
+    restore_value: yes
+    initial_value: '0'
+  - id: room_period
+    type: int
+    restore_value: yes
+    initial_value: '0'
+  - id: room_history
+    type: 'std::array<int8_t, 101>'
+    restore_value: yes
+    initial_value: 'std::array<int8_t, 101>{}'
+  - id: heat_profile
+    type: 'std::array<int16_t, 3>'
+    restore_value: yes
+    initial_value: 'std::array<int16_t, 3>{}'
+
+  - id: heat_dials
+    type: 'std::array<std::array<uint8_t, 5>, 25>'
+    restore_value: yes
+    initial_value: 'std::array<std::array<uint8_t, 5>, 25>{}'
+
+sensor:
+  # Fixed attenuation avoids reconfiguring the channel (and losing the pull-up)
+  # during reads. Feed the rolling window only on fresh samples.
+  - platform: adc
+    id: room_voltage
+    pin: GPIO32
+    internal: true
+    attenuation: 12db
+    samples: 32
+    update_interval: 1s
+    on_value:
+      then:
+        - lambda: |-
+            if (!id(probe_ready)) return;
+            const auto now = millis();
+            thermostat::room.sample(x, now);
+            if (id(room_goal)) {
+              thermostat::regulator.observe(thermostat::room.calibrated_tenths(id(room_reference), now), now);
+            }
+
+stepper:
+  - platform: uln2003
+    id: motor
+    pin_a: ${motor_pin_a}
+    pin_b: ${motor_pin_b}
+    pin_c: ${motor_pin_c}
+    pin_d: ${motor_pin_d}
+    step_mode: HALF_STEP
+    max_speed: 400 steps/s
+    acceleration: 800 steps/s^2
+    deceleration: 800 steps/s^2
+    sleep_when_done: true
+
+# A lost browser release or Wi-Fi connection must stop an active hold.
+interval:
+  - interval: 100ms
+    then:
+      - lambda: |-
+          if (id(room_goal) && id(motor).current_position != id(motor).target_position &&
+              !(id(room_history)[0] == 1 && thermostat::regulator.heat.returning(
+                  id(motor).current_position, id(motor).target_position)) &&
+              !thermostat::regulator.valid(thermostat::room.calibrated_tenths(id(room_reference), millis()))) {
+            thermostat::regulator.heat.interrupt();
+            thermostat::regulator.pause("probe");
+            id(motor).set_target(id(motor).current_position);
+            if (id(travel_span) > 0)
+              id(setpoint_value) = thermostat::temperature_at(id(motor).current_position, id(travel_span));
+          }
+          if (id(hold_active)) {
+            const bool expired = uint32_t(millis() - id(hold_last_keepalive)) > 500;
+            const int pos = id(motor).current_position;
+            const int target = id(motor).target_position;
+            if (expired || pos == target) {
+              id(hold_active) = false;
+              id(motor).set_target(pos);
+              if (id(calibration_stage) == 2 && id(travel_span) > 0) {
+                id(setpoint_value) = thermostat::temperature_at(pos, id(travel_span));
+              }
+            } else if (id(calibration_stage) != 2) {
+              // Extend a live calibration hold without queuing a long unattended move.
+              id(motor).set_target(thermostat::hold_target(
+                  id(calibration_stage), id(travel_span), pos, target > pos ? 1 : -1));
+            }
+          }
+          if (thermostat::rack.pending() && !id(hold_active) &&
+              id(motor).current_position == id(motor).target_position) {
+            thermostat::rack.save_idle({id(calibration_stage), id(travel_span),
+                                        int32_t(id(motor).current_position), id(setpoint_value)});
+          }
+
+  - interval: 1s
+    then:
+      - lambda: |-
+          static thermostat::DailySchedule schedule;
+          const auto now = id(local_clock).now();
+          const int minute = now.is_valid() ? now.hour * 60 + now.minute : -1;
+          const bool aligned = id(calibration_stage) == 2 && id(travel_span) > 0;
+          const bool idle = !id(hold_active) && id(motor).current_position == id(motor).target_position;
+          auto &goal = id(room_goal);
+          const auto target = schedule.tick(id(schedule_settings),
+              now.year * 1000 + now.day_of_year, minute, now.is_dst, goal || (aligned && idle));
+          if (!goal) {
+            if (target) id(dial_setpoint).make_call().set_value(*target).perform();
+            return;
+          }
+          auto &control = thermostat::regulator;
+          const auto plan = thermostat::parse_plan(id(schedule_settings));
+          const bool heat = id(room_history)[0] == 1;
+          const bool clock_ok = plan && (!plan->enabled || minute >= 0);
+          if (!clock_ok) {
+            control.plan_changed();
+            if (!heat) return control.pause("clock");
+          } else {
+            const int period = thermostat::period_key(*plan, now.year, now.day_of_year, minute);
+            control.sync(goal, *plan, minute, period, id(room_period), heat);
+            if (target) {
+              id(room_period) = period;
+              control.set_goal(goal, *target, heat);
+            }
+          }
+          if (!aligned || id(hold_active)) return control.pause("rack");
+          if (std::string_view(thermostat::rack.status()) == "write failed") return control.pause("storage");
+          const auto ms = millis();
+          const bool probe_ok = control.valid(thermostat::room.calibrated_tenths(id(room_reference), ms));
+          if (!probe_ok && !heat) return control.pause("probe");
+          if (!idle || thermostat::rack.pending()) return;
+          const int pos = id(motor).current_position;
+          const auto next = heat
+              ? control.heat_decide(id(heat_profile), id(heat_dials), goal, pos, id(travel_span), ms,
+                                    !probe_ok ? "probe" : !clock_ok ? "clock" : nullptr)
+              : control.decide(goal, id(room_history), pos, id(travel_span), target.has_value(), ms);
+          if (!next) return;
+          if (!thermostat::rack.before_move()) return control.pause("storage");
+          id(setpoint_value) = thermostat::temperature_at(*next, id(travel_span));
+          id(motor).set_target(*next);
+
+  # Archive the last observed position, independently of the phone and Auto.
+  - interval: 5s
+    then:
+      - lambda: |-
+          const auto now = id(local_clock).now();
+          if (!now.is_valid()) return;
+          const auto plan = thermostat::parse_plan(id(schedule_settings));
+          const int scheduled = plan && plan->enabled
+              ? thermostat::active_target(*plan, now.hour * 60 + now.minute) : 0;
+          const int span = id(calibration_stage) == 2 ? id(travel_span) : 0;
+          const bool idle = !id(hold_active) && !thermostat::rack.pending() &&
+                            id(motor).current_position == id(motor).target_position;
+          thermostat::history_server.record(thermostat::reading_at(
+              now.timestamp, thermostat::room.calibrated_tenths(id(room_reference), millis()),
+              id(room_goal), id(room_history), scheduled, id(motor).current_position, span,
+              &id(heat_profile)), idle);
+
+text:
+  # Fall back to browser time if SNTP is unavailable after boot.
+  - platform: template
+    name: ClockSeed
+    mode: text
+    max_length: 10
+    set_action:
+      - lambda: |-
+          if (id(local_clock).now().is_valid()) return;
+          const auto epoch = thermostat::initial_time(x);
+          if (!epoch) return;
+          timeval tv{};
+          tv.tv_sec = *epoch;
+          settimeofday(&tv, nullptr);
+
+  - platform: template
+    name: DailyPlan
+    mode: text
+    max_length: 17
+    update_interval: 1s
+    lambda: 'return id(schedule_settings);'
+    set_action:
+      - lambda: |-
+          if (x != id(schedule_settings) && thermostat::parse_plan(x)) {
+            id(schedule_settings) = x;
+            id(room_period) = 0;
+            thermostat::regulator.plan_changed();
+          }
+
+  - platform: template
+    name: LearnCommand
+    mode: text
+    max_length: 5
+    set_action:
+      - lambda: |-
+          auto &control = thermostat::regulator;
+          const int previous = id(room_history)[0];
+          if (x == "reset") control.heat.reset_learning(id(heat_profile), id(heat_dials));
+          if (id(room_goal) && x != "reset" && (id(heat_profile)[2] != 0 ||
+              id(motor).current_position != id(motor).target_position)) return;
+          control.change_mode(id(room_history), x);
+          if (previous != id(room_history)[0]) control.heat.restart(millis());
+
+  - platform: template
+    name: AutoCommand
+    mode: text
+    max_length: 3
+    set_action:
+      - lambda: |-
+          auto &control = thermostat::regulator;
+          auto &goal = id(room_goal);
+          if (x == "off") {
+            if (!goal) return;
+            control.set_goal(goal, 0);
+            control.heat.restart(millis());
+            id(heat_profile)[2] = 0;
+            if (id(motor).current_position != id(motor).target_position) {
+              id(motor).set_target(id(motor).current_position);
+              if (id(travel_span) > 0)
+                id(setpoint_value) = thermostat::temperature_at(id(motor).current_position, id(travel_span));
+            }
+            return;
+          }
+          if (goal) {
+            if (x.size() != 2 || x[0] < '0' || x[0] > '9' || x[1] < '0' || x[1] > '9') return;
+            const int value = (x[0]-'0') * 10 + (x[1]-'0');
+            if (value != goal && thermostat::in_range(value)) control.set_goal(goal, value, id(room_history)[0] == 1);
+            return;
+          }
+          if (x != "on" || id(calibration_stage) != 2 || id(travel_span) <= 0 ||
+              id(hold_active) || id(motor).current_position != id(motor).target_position ||
+              thermostat::rack.pending() || std::string_view(thermostat::rack.status()) == "write failed" ||
+              !control.valid(thermostat::room.calibrated_tenths(id(room_reference), millis()))) return;
+          const auto plan = thermostat::parse_plan(id(schedule_settings));
+          const auto now = id(local_clock).now();
+          if (!plan || (plan->enabled && !now.is_valid())) return;
+          const int minute = now.hour * 60 + now.minute;
+          id(room_period) = thermostat::period_key(*plan, now.year, now.day_of_year, minute);
+          control.heat.restart(millis());
+          control.set_goal(goal, plan->enabled ? thermostat::active_target(*plan, minute)
+                                               : thermostat::temperature_at(id(motor).current_position, id(travel_span)));
+
+text_sensor:
+  - platform: template
+    name: HeatMap
+    update_interval: 2s
+    lambda: 'return {thermostat::heat_map_report(id(heat_dials))};'
+
+  - platform: template
+    name: HeatCycle
+    update_interval: 500ms
+    lambda: |-
+      return {thermostat::regulator.heat.report(id(heat_profile), id(heat_dials), id(room_history)[0] == 1 ? id(room_goal) : 0)};
+
+  - platform: template
+    name: HistoryStorage
+    update_interval: 1s
+    lambda: 'return {thermostat::history_server.storage()};'
+
+  - platform: template
+    name: RoomControl
+    update_interval: 500ms
+    lambda: 'return {thermostat::regulator.report(id(room_goal))};'
+
+  - platform: template
+    name: RoomLearning
+    update_interval: 500ms
+    lambda: 'return {thermostat::regulator.learning.report(id(room_history), id(room_goal))};'
+
+  - platform: template
+    name: Room
+    update_interval: 1s
+    lambda: 'return {thermostat::room.report(id(room_reference), millis())};'
+
+  - platform: template
+    name: RackStorage
+    update_interval: 1s
+    lambda: 'return {std::string(thermostat::rack.status())};'
+
+  # Append the device's local minute, or -1 before the first clock sync.
+  - platform: template
+    name: Schedule
+    update_interval: 500ms
+    lambda: |-
+      const auto now = id(local_clock).now();
+      const int minute = now.is_valid() ? now.hour * 60 + now.minute : -1;
+      static std::string previous;
+      auto value = id(schedule_settings) + "," + std::to_string(minute);
+      if (value == previous) return {};
+      previous = value;
+      return {value};
+
+  # Stage, position, target, span, dial setting and hold state.
+  - platform: template
+    name: Motion
+    update_interval: 150ms
+    lambda: |-
+      char state[80];
+      snprintf(state, sizeof(state), "%d,%d,%d,%d,%.0f,%d",
+               id(calibration_stage), int(id(motor).current_position),
+               int(id(motor).target_position), id(travel_span), id(setpoint_value),
+               int(id(hold_active)));
+      static std::string previous;
+      if (previous == state) return {};
+      previous = state;
+      return {state};
+
+number:
+  - platform: template
+    name: RoomReference
+    min_value: 0
+    max_value: 110
+    step: 0.1
+    update_interval: 2s
+    lambda: 'return id(room_reference)[1] / 10.0f;'
+    set_action:
+      - lambda: |-
+          if (id(room_goal)) return;
+          const auto previous = id(room_reference);
+          thermostat::room.set_reference(id(room_reference), x, millis());
+          if (previous != id(room_reference)) {
+            thermostat::regulator.learning.clear(id(room_history));
+            thermostat::regulator.heat.reset_learning(id(heat_profile), id(heat_dials));
+          }
+
+  - platform: template
+    name: Jog
+    min_value: -96
+    max_value: 96
+    step: 1
+    initial_value: 0
+    optimistic: true
+    set_action:
+      - lambda: |-
+          if (id(room_goal)) return;
+          if (id(hold_active) || id(motor).current_position != id(motor).target_position || !(x >= -96 && x <= 96)) return;
+          const int stage = id(calibration_stage);
+          const int next = thermostat::jog_target(stage, id(travel_span), id(motor).current_position, int(x));
+          if (next == id(motor).current_position) return;
+          if (!thermostat::rack.before_move()) return;
+          id(motor).set_target(next);
+          if (stage == 2) id(setpoint_value) = thermostat::temperature_at(next, id(travel_span));
+
+  - platform: template
+    name: Setpoint
+    id: dial_setpoint
+    min_value: 56
+    max_value: 80
+    step: 1
+    lambda: 'return id(setpoint_value);'
+    update_interval: 1s
+    set_action:
+      - lambda: |-
+          if (id(room_goal)) return;
+          if (id(hold_active) || id(motor).current_position != id(motor).target_position ||
+              id(calibration_stage) != 2 || id(travel_span) <= 0 || !thermostat::in_range(x)) return;
+          const int next = thermostat::position_for(x, id(travel_span));
+          if (next == id(motor).current_position) return;
+          if (!thermostat::rack.before_move()) return;
+          id(setpoint_value) = x;
+          id(motor).set_target(next);
+
+button:
+  - platform: template
+    name: SaveHistory
+    on_press:
+      - lambda: |-
+          thermostat::history_server.flash.request();
+
+  - platform: template
+    name: WarmHold
+    on_press:
+      - lambda: |-
+          if (id(room_goal)) return;
+          if (id(hold_active) || id(motor).current_position != id(motor).target_position) return;
+          const int next = thermostat::hold_target(id(calibration_stage), id(travel_span), id(motor).current_position, 1);
+          if (next <= id(motor).current_position) return;
+          if (!thermostat::rack.before_move()) return;
+          id(hold_active) = true;
+          id(hold_last_keepalive) = millis();
+          id(motor).set_target(next);
+
+  - platform: template
+    name: CoolHold
+    on_press:
+      - lambda: |-
+          if (id(room_goal)) return;
+          if (id(hold_active) || id(motor).current_position != id(motor).target_position) return;
+          const int next = thermostat::hold_target(id(calibration_stage), id(travel_span), id(motor).current_position, -1);
+          if (next >= id(motor).current_position) return;
+          if (!thermostat::rack.before_move()) return;
+          id(hold_active) = true;
+          id(hold_last_keepalive) = millis();
+          id(motor).set_target(next);
+
+  - platform: template
+    name: HoldKeepalive
+    on_press:
+      - lambda: |-
+          if (id(hold_active)) id(hold_last_keepalive) = millis();
+
+  - platform: template
+    name: HoldStop
+    on_press:
+      - lambda: |-
+          if (!id(hold_active)) return;
+          id(hold_active) = false;
+          id(motor).set_target(id(motor).current_position);
+          if (id(calibration_stage) == 2 && id(travel_span) > 0) {
+            id(setpoint_value) = thermostat::temperature_at(id(motor).current_position, id(travel_span));
+          }
+
+  - platform: template
+    name: TeachLow
+    on_press:
+      - lambda: |-
+          if (id(room_goal)) return;
+          if (id(hold_active) || id(motor).current_position != id(motor).target_position || id(calibration_stage) != 0) return;
+          if (!thermostat::rack.save_idle({1, 0, 0, thermostat::low_f})) return;
+          id(motor).report_position(0);
+          id(motor).set_target(0);
+          id(travel_span) = 0;
+          id(calibration_stage) = 1;
+          id(setpoint_value) = thermostat::low_f;
+
+  - platform: template
+    name: TeachHigh
+    on_press:
+      - lambda: |-
+          if (id(room_goal)) return;
+          const int pos = id(motor).current_position;
+          if (id(hold_active) || id(calibration_stage) != 1 || pos != id(motor).target_position || pos <= 0) return;
+          if (!thermostat::rack.save_idle({2, pos, pos, thermostat::high_f})) return;
+          id(travel_span) = pos;
+          id(calibration_stage) = 2;
+          id(setpoint_value) = thermostat::high_f;
+
+  - platform: template
+    name: Realign
+    on_press:
+      - lambda: |-
+          if (id(room_goal)) return;
+          if (id(hold_active) || id(motor).current_position != id(motor).target_position) return;
+          if (!thermostat::rack.save_idle({0, 0, 0, thermostat::low_f})) return;
+          thermostat::regulator.learning.clear(id(room_history));
+          id(heat_profile) = {};
+          id(heat_dials) = {};
+          id(motor).report_position(0);
+          id(motor).set_target(0);
+          id(calibration_stage) = 0;
+          id(setpoint_value) = thermostat::low_f;
+          id(travel_span) = 0;
+
+  - platform: template
+    name: Stop
+    on_press:
+      - lambda: |-
+          thermostat::regulator.set_goal(id(room_goal), 0);
+          thermostat::regulator.heat.restart(millis());
+          id(heat_profile)[2] = 0;
+          id(hold_active) = false;
+          id(motor).set_target(id(motor).current_position);
+          if (id(calibration_stage) == 2 && id(travel_span) > 0) {
+            id(setpoint_value) = thermostat::temperature_at(id(motor).current_position, id(travel_span));
+          }
