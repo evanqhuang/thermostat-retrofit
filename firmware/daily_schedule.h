@@ -53,15 +53,16 @@ inline std::optional<uint32_t> initial_time(std::string_view value) {
 struct Plan {
   bool enabled;
   int bed_minute, bed_f, wake_minute, wake_f;
+  int day_minute = -1, day_f = 0;
 };
 
-// One validated write keeps the two time/temperature pairs together in flash.
+// One validated write keeps the optional daytime and other time/temperature pairs together in flash.
 inline std::optional<Plan> parse_plan(std::string_view value) {
-  if (value.size() < 11 || value.size() > 17) return {};
-  int fields[5]{};
+  if (value.size() < 11 || value.size() > 25) return {};
+  int fields[7]{};
   int index = 0, digits = 0;
   for (char c : value) {
-    if (c == ',' && digits && index < 4) {
+    if (c == ',' && digits && index < 6) {
       ++index;
       digits = 0;
     } else if (c >= '0' && c <= '9' && digits < 4) {
@@ -71,11 +72,19 @@ inline std::optional<Plan> parse_plan(std::string_view value) {
       return {};
     }
   }
-  if (index != 4 || !digits || fields[0] > 1 ||
+  if ((index != 4 && index != 6) || !digits || fields[0] > 1 ||
       fields[1] >= 1440 || fields[3] >= 1440 || fields[1] == fields[3] ||
       !in_range(fields[2]) || !in_range(fields[4]))
     return {};
-  return Plan{fields[0] == 1, fields[1], fields[2], fields[3], fields[4]};
+  Plan plan{fields[0] == 1, fields[1], fields[2], fields[3], fields[4]};
+  if (index == 6) {
+    const int after_wake = (fields[5]-plan.wake_minute+1440)%1440;
+    const int until_bed = (plan.bed_minute-plan.wake_minute+1440)%1440;
+    if (fields[5]>=1440 || !in_range(fields[6]) || !after_wake || after_wake>=until_bed) return {};
+    plan.day_minute=fields[5];
+    plan.day_f=fields[6];
+  }
+  return plan;
 }
 
 class DailySchedule {
@@ -100,6 +109,9 @@ class DailySchedule {
     // At spring-forward, apply only the last change skipped by the jump.
     const bool bed = after < plan->bed_minute && plan->bed_minute <= minute;
     const bool wake = after < plan->wake_minute && plan->wake_minute <= minute;
+    if (after < plan->day_minute && plan->day_minute <= minute &&
+        (!bed || plan->day_minute > plan->bed_minute) &&
+        (!wake || plan->day_minute > plan->wake_minute)) return plan->day_f;
     if (bed && (!wake || plan->bed_minute > plan->wake_minute)) return plan->bed_f;
     if (wake) return plan->wake_f;
     return {};

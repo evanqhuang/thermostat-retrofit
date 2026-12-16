@@ -136,6 +136,8 @@ class RoomLearning {
 };
 
 inline int active_target(const Plan &plan, int minute) {
+  if (plan.day_minute >= 0 && (minute-plan.day_minute+1440)%1440 <
+      (plan.bed_minute-plan.day_minute+1440)%1440) return plan.day_f;
   return (minute - plan.bed_minute + 1440) % 1440 < (minute - plan.wake_minute + 1440) % 1440
       ? plan.bed_f : plan.wake_f;
 }
@@ -146,8 +148,9 @@ inline int period_key(const Plan &plan, int year, int day_of_year, int minute) {
   if (!plan.enabled || minute < 0) return 0;
   const int y = year - 1;
   const int day = y * 365 + y / 4 - y / 100 + y / 400 + day_of_year;
-  const int age = std::min((minute - plan.bed_minute + 1440) % 1440,
+  int age = std::min((minute - plan.bed_minute + 1440) % 1440,
                            (minute - plan.wake_minute + 1440) % 1440);
+  if (plan.day_minute>=0) age = std::min(age,(minute-plan.day_minute+1440)%1440);
   return day * 1440 + minute - age;
 }
 
@@ -197,6 +200,7 @@ class RoomControl {
     status_ = reason;
     used_ = cursor_ = total_ = 0;
     trend_ = {};
+    available_ = 0;
     watching_ = 0;
     learning.restart();
   }
@@ -215,29 +219,61 @@ class RoomControl {
     }
     last_sample_ = now;
     if (!used_) start_ = now;
-    if (used_ == 60) total_ -= samples_[cursor_];
+    if (used_ == 60) total_ -= ago(60);
     else ++used_;
     samples_[cursor_] = *reading;
     total_ += *reading;
-    cursor_ = (cursor_ + 1) % 60;
+    cursor_ = (cursor_ + 1) % window;
+    available_ = std::min(available_+1,window);
     if (used_ == 60) trend_.sample(total_, now);
   }
 
+  HeatTrend trend(uint32_t now, HeatRates *rates, HeatResponse *response) const {
+    HeatTrend out;
+    out.rates = rates;
+    out.response = response;
+    if (!available_ || now-last_sample_ > 2500u) return out;
+    int sum=0, first=0;
+    for (int i=1;i<=available_;++i) {
+      sum+=ago(i);
+      if (i>window-60) first+=ago(i);
+    }
+    out.average=(sum*10+available_/2)/available_;
+    // Minute sums are in tenths. Their centers are two minutes apart.
+    if (available_==window) out.slope=(total_-first)/12;
+    if (used_ < 60) return out;
+    // Compare two 30-second means. Require both recent halves to agree
+    // with the direction before using the slope for actuation.
+    int recent = 0;
+    for (int i=1;i<=30;++i) recent += ago(i);
+    out.rate = (2*recent-total_)*2/3;
+    return out;
+  }
+  std::string diagnostics(uint32_t now, int goal, const HeatProfile &p, HeatRates &rates,
+                          HeatResponse *response=nullptr) {
+    const auto t = trend(now,&rates,response ? response : &local_response_);
+    const int predicted = used_>=30 && now-last_sample_<=2500u
+        ? t.forecast(fast_mean(),minute_mean()) : HeatTrend::unknown;
+    return std::to_string(heat.wait_seconds(now))+","+std::to_string(t.rate)+","+
+      std::to_string(heat.cutoff(goal,p))+","+std::to_string(rates[0])+","+
+      std::to_string(rates[1])+","+std::to_string(rates[2])+","+
+      std::to_string(t.delay())+","+std::to_string(predicted)+","+std::to_string(t.observations());
+  }
+
   std::optional<int> heat_decide(HeatProfile &profile, HeatMap &map, int goal, int pos, int span,
-                                 uint32_t now, const char *blocked = nullptr) {
+                                 uint32_t now, const char *blocked = nullptr, HeatRates *rates = nullptr,
+                                 HeatResponse *response = nullptr) {
     if (used_ && now - last_sample_ > 2500u) {
       pause("probe");
       heat.interrupt();
       blocked = "probe";
     }
     const bool ready = heat.samples_ready(used_, now - start_);
-    int recent = 0;
-    if (ready) {
-      for (int i=1; i<=15; ++i) recent += samples_[(cursor_+60-i)%60];
-    }
+    const auto signal = trend(now,rates,response ? response : &local_response_);
+    const int fast = ready ? fast_mean() : 0;
+    const int mean = ready ? minute_mean() : 0;
     const auto next = heat.decide(profile, map, goal, pos, span, now,
-                                  (recent*10+7)/15,
-                                  ready ? (total_*10+used_/2)/used_ : 0, ready, blocked);
+                                  fast, mean, ready, blocked, signal);
     status_ = heat.status();
     if (next) rest(now);
     return next;
@@ -320,11 +356,24 @@ class RoomControl {
     resting_ = true;
     last_move_ = now;
   }
+  int ago(int seconds) const { return samples_[(cursor_+window-seconds)%window]; }
+  int minute_mean() const { return (total_*10+used_/2)/used_; }
+  int fast_mean() const {
+    std::array<int16_t,15> values{};
+    for (int i=0;i<15;++i) values[i]=ago(i+1);
+    std::sort(values.begin(),values.end());
+    int sum=0;
+    for (int i=2;i<13;++i) sum+=values[i];
+    return (sum*10+5)/11;
+  }
+  HeatResponse local_response_{};
+  static constexpr int window=180;
+  int available_=0;
   RoomTrend trend_;
   int watching_ = 0;
   uint32_t watch_start_ = 0;
   const char *status_ = "settling";
-  std::array<int16_t, 60> samples_{};
+  std::array<int16_t, window> samples_{};
   int used_ = 0, cursor_ = 0, total_ = 0;
   uint32_t start_ = 0, last_sample_ = 0, last_move_ = 0;
   bool sync_needed_ = true, resting_ = false;

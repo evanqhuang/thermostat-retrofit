@@ -11,7 +11,13 @@ An ESP32 drives a printed rack and pinion to move the temperature lever on a mec
 3. The [optical retrofit guide](Retrofit/START-HERE.md) covers optional mechanical parts. The firmware counts motor steps and does **not** read optical switches or home the rack. Supervise calibration and check for slipping.
 4. Follow the [ESPHome setup guide](firmware/thermostat-retrofit-setup.md) for wiring, local secrets, flashing, and calibration. Keep the controls on a trusted network. Anyone with network access can move the dial.
 
-Auto Heat uses a room probe and learns how far the temperature rises after a heat request ends. It cannot sense whether the heater actually switched. Startup takes at least 30 seconds. Heat requests start at least eight minutes apart and at least five minutes after release during uninterrupted operation.
+Auto Heat uses a room probe and learns how far the temperature rises after a heat request ends. It cannot sense whether the heater actually switched. Startup takes at least 30 seconds. Heat requests start at least 15 minutes apart and at least five minutes after release during uninterrupted operation.
+
+## Tuning the mechanism
+
+The [selector drive](Selector-drive/) includes a rack, a driver, and an alternate driver that sits 2 mm higher. Choose one driver and check clearance through the lever’s arc.
+
+Use [backlash compensation](firmware/thermostat-retrofit-setup.md#backlash-compensation) if the pointer lags when the rack reverses. The [performance graph](firmware/thermostat-retrofit-setup.md#graph-and-performance) shows how the room responds to dial changes.
 
 ## Firmware checks
 

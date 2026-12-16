@@ -85,8 +85,8 @@ class HistoryFlash {
   static bool valid(const Reading &r) {
     return (r.room == -1 || (r.room >= 50 && r.room <= 1250)) &&
            (r.dial == -1 || (r.dial >= low_f*10 && r.dial <= high_f*10)) &&
-           (!r.target || in_range(r.target)) && r.mode <= 4 &&
-           (r.mode != 4 || (r.target && r.trim >= 0 && r.trim <= 10)) &&
+           (!r.target || in_range(r.target)) && (r.mode <= 5 || (r.mode>>4) > (r.mode&15)) &&
+           (r.mode < 4 || (r.target && r.trim >= 0 && r.trim <= 20)) &&
            r.trim >= -40 && r.trim <= 40 && r.count <= 99;
   }
   static void key_for(char (&key)[12], char prefix, uint32_t ring_slots,

@@ -88,6 +88,12 @@ details small,#autoResult,#autoAvailability,#saveWarning{display:block;margin-to
   padding:0 10px;font:inherit;color:inherit}
 #roomForm button{min-height:46px}
 #roomForm .row{margin-bottom:0}
+#backlashTools{margin:14px 0}
+#backlashTools .row{margin:6px 0}
+#backlashTools input{width:90px;min-height:46px;border:1px solid #b6c6c2;border-radius:10px;padding:0 10px;font:inherit;color:inherit}
+#backlashTools button{width:auto;padding:0 16px}
+#backlashActive{display:block;margin:4px 0 8px}
+#backlashResult.error{color:var(--rust)}
 #history{--room:#087265;--goal:#98500b;--dial:#5153a5;--learn:#913d6d;
   border-top:1px solid #c4cdca;margin-top:24px;padding-top:20px;font-variant-numeric:tabular-nums}
 #history h2{font-size:23px;letter-spacing:-.6px;margin:0}
@@ -104,6 +110,19 @@ details small,#autoResult,#autoAvailability,#saveWarning{display:block;margin-to
 #historyReadout .room{color:var(--room)}
 #historyReadout .goal{color:var(--goal)}
 #historyReadout .dial{color:var(--dial)}
+#heatNow{display:flex;flex-wrap:wrap;justify-content:space-between;gap:4px 10px;margin:8px 0;font-size:14px;font-variant-numeric:tabular-nums}
+#heatNow[hidden]{display:none}
+#heatKey{font-size:14px;color:#74421d;margin-top:6px}
+#heatKey:before{content:"";display:inline-block;width:14px;height:11px;background:#f8d5ac;border-radius:2px;margin-right:6px}
+#views{display:flex;gap:4px;background:#e0e8e5;border-radius:12px;padding:4px;margin:12px 0}
+#views button{flex:1;min-height:40px;padding:4px;background:transparent;font-size:15px;color:#154940}
+#views [aria-pressed=true]{background:white;box-shadow:0 1px 3px #2342}
+#metrics{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+#metrics div{padding:12px 9px;background:#eef5f2;border-radius:12px;font-size:14px}
+#metrics strong{display:block;font-size:23px;font-variant-numeric:tabular-nums}
+#performance h3{font-size:17px;margin:18px 0 6px}
+#performance small{font-size:14px;line-height:1.4;display:block;margin:8px 0}
+#evidence div{display:flex;justify-content:space-between;gap:8px;font-size:14px;padding:9px 0;border-bottom:1px solid #d2dcd7}
 #historyPlot svg{width:100%;display:block;touch-action:pan-y;cursor:crosshair}
 #historyPlot text{fill:#45615f;font:12px system-ui,sans-serif}
 #historyCursor{margin:0 0 0 28px;width:calc(100% - 28px);height:32px;display:block}
@@ -233,6 +252,11 @@ details small,#autoResult,#autoAvailability,#saveWarning{display:block;margin-to
     <input id="wakeTime" type="time" step="60" required>
     <select id="wakeTemp" aria-label="Wake-up temperature">${temperatures}</select>
   </div>
+  <div class="event">
+    <label><input type="checkbox" id="dayEnabled" style="width:17px;height:17px;margin:0;accent-color:#126459">Daytime</label>
+    <input id="dayTime" aria-label="Daytime start" type="time" step="60" disabled required>
+    <select id="dayTemp" aria-label="Daytime temperature" disabled>${temperatures}</select>
+  </div>
 </fieldset>
 <p id="scheduleStatus" role="status">Loading schedule…</p>
 <button type="submit" id="saveSchedule" disabled>Save schedule</button>
@@ -248,15 +272,40 @@ details small,#autoResult,#autoAvailability,#saveWarning{display:block;margin-to
       <button type="button" data-hours="168" aria-pressed="false">7d</button>
     </div>
   </div>
+  <div id="views" role="group" aria-label="History view">
+    <button type="button" aria-pressed="true" aria-controls="chartPanel">Graph</button>
+    <button type="button" aria-pressed="false" aria-controls="performance">Performance</button>
+  </div>
+  <div id="performance" hidden>
+    <div id="metrics">
+      <div>Avg. error<strong id="avgError">—</strong></div>
+      <div>Within ±0.5°F<strong id="inBand">—</strong></div>
+      <div>Peak overshoot<strong id="peakError">—</strong></div>
+      <div>Requests / hr<strong id="frequency">—</strong></div>
+    </div>
+    <small id="coverage"></small>
+    <h3>Learning confidence</h3>
+    <small>All-time observations by room temperature. More observations give stronger evidence.</small>
+    <div id="evidence"></div>
+    <details><summary>How to read this</summary>
+      <p>Auto Heat only. Error is the average distance from target. Overshoot is the largest reading above target. Estimates use elapsed time between nearby samples and skip target changes and gaps.</p>
+      <p>Request rate needs 15 minutes of new data. These are dial commands, not verified heater starts.</p>
+      <p>Counts cover each room temperature and direction since reset. The dial shown is the last observed setting. Earlier settings may differ. Auto Heat now backs off to the calibrated minimum of ${minF}°F.</p>
+    </details>
+  </div>
+  <div id="chartPanel">
+  <div id="heatNow" hidden><strong id="heatWait"></strong><span id="heatRate"></span></div>
   <div id="historyTime"></div>
   <div id="historyReadout">
     <div class="room"><span>Room</span><strong id="histRoom">—</strong></div>
     <div class="goal"><span id="histGoalLabel">Target</span><strong id="histGoal">—</strong></div>
     <div class="dial"><span>Dial</span><strong id="histDial">—</strong></div>
   </div>
+  <div id="heatKey" hidden>Heat requested</div>
   <div id="historyPlot"></div>
   <input id="historyCursor" type="range" min="0" max="0" step="1" disabled aria-label="Inspect a history sample">
   <div id="historyLearning"></div>
+  </div>
   <small id="historyStatus" role="status">Reading history…</small>
   <small id="saveWarning" role="alert"></small>
   <details id="historyOptions">
@@ -266,7 +315,7 @@ details small,#autoResult,#autoAvailability,#saveWarning{display:block;margin-to
     <small id="historySavedAt" role="status">Checking saved history…</small>
   </div>
   <small id="historySaveMessage" role="status" aria-live="polite"></small>
-    <p>Tap the graph to see past readings. Times are Eastern.</p>
+    <p>Tap the graph for past readings. Times are Eastern. Shading shows approximate requests, not verified heater activity. The rate uses the last minute. Eligibility still depends on room temperature.</p>
     <p>The ESP32 keeps seven days. The dial comes from motor steps.</p>
   </details>
 </section>
@@ -295,8 +344,9 @@ details small,#autoResult,#autoAvailability,#saveWarning{display:block;margin-to
   </div>
   <details><summary>How Auto works</summary>
     <p>Auto adjusts the dial to reach your room target. Stop leaves the dial in place.</p>
-    <p>Heat checks the room for 30 seconds at startup. At cutoff the dial returns to 57°F. It can’t sense the heat switch.</p>
-    <p>If warming is slow after 12 minutes, Auto can raise the dial up to 2°F once. It can back off up to 1°F early.</p>
+    <p>Heat starts with 30 seconds of readings and builds a 3-minute rolling average. Auto predicts the room temperature when heat will arrive and waits at least 15 minutes between requests.</p>
+    <p>Cooling affects when heat starts. Auto uses the expected rise after cutoff (up to 2°F) and recent warming to decide when to return the dial to ${minF}°F. It can’t sense the heat switch.</p>
+    <p>If warming is slow after 12 minutes, Auto can raise the dial up to 2°F once.</p>
     <p>Cool learns a dial offset after two stable recoveries. None skips learning.</p>
   </details>
 </details>
@@ -317,16 +367,40 @@ details small,#autoResult,#autoAvailability,#saveWarning{display:block;margin-to
 <details id="motorInfo">
   <summary>Motor &amp; calibration<small id="motorStatus"></small></summary>
   <p id="position"></p>
-  <small>Check the lever before resetting calibration.</small>
+  <div id="pointerTools" hidden>
+    <label for="pointerF">Actual pointer (°F)</label>
+    <div class="row">
+      <select id="pointerF">${temperatures}</select>
+      <button type="button" id="correctPointer">Correct pointer</button>
+    </div>
+    <small id="pointerResult" role="status">Updates position without moving. Keeps learning and span.</small>
+  </div>
+  <div id="backlashTools" hidden>
+    <strong>Backlash</strong>
+    <small id="backlashActive"></small>
+    ${[56,65,76].map(t => `<div class="row">
+      <label for="backlash${t}">${t}°F</label>
+      <input id="backlash${t}" type="number" inputmode="numeric" min="0" max="96" step="1" aria-describedby="backlashHint">
+    </div>`).join("")}
+    <small id="backlashHint">Motor half-steps. Values interpolate between points. The 76°F value holds through 80°F. Set all to 0 to disable. Saving does not move the motor.</small>
+    <div class="row"><button id="saveBacklash" type="button" disabled>Save curve</button></div>
+    <small id="backlashResult" role="status"></small>
+  </div>
+  <small>Restarting calibration clears positions and learning.</small>
   <button id="reset" hidden>Restart calibration</button>
 </details>
 </main>`;
 const el = id => document.getElementById(id);
+function setText(id, value) {
+  const node = el(id);
+  if (node.textContent !== value) node.textContent = value;
+}
 let state, pending = false, online = false, editing = false;
 let autoControl = null, autoBusy = false, autoRequested = null, roomData = null;
 let learning = null, learningBusy = false;
-let heatCycle = null;
+let heatCycle = null, diagnostics = null;
 let holdSession = null;
+let backlash = null, backlashDirty = false, backlashSaving = false, backlashRevision = 0;
 const holdDelayMs = 220;
 const keepaliveDelayMs = 140;
 function render() {
@@ -339,7 +413,8 @@ function render() {
   const autoOn = autoControl && autoControl.mode === "on";
   el("arrows").hidden = autoOn;
   el("intro").hidden = autoOn || stage === 2;
-  el("align").hidden = autoOn || stage === 2;
+  el("align").hidden = autoOn;
+  el("teach").hidden = stage === 2;
   el("ready").hidden = autoOn || stage !== 2;
   el("heading").textContent = "Line up the arm at " + (stage ? maxF : minF) + "°F";
   el("hint").textContent = "Calibration has no travel limits. " + (stage
@@ -357,7 +432,17 @@ function render() {
   el("stop").hidden = !moving && !autoOn;
   el("stop").textContent = autoOn ? "Stop Auto" : "Stop motor";
   el("reset").hidden = autoOn || moving || (!stage && pos === 0);
-  el("reset").disabled = locked;
+  el("reset").disabled = locked || autoBusy || autoControl?.mode!=="off";
+  el("pointerTools").hidden = stage!==2 || autoControl?.mode!=="off";
+  const pointer = el("pointerF");
+  if ((pointer.dataset.pos !== String(pos) || pointer.dataset.dial !== String(temp)) && !moving && stage===2) {
+    pointer.dataset.pos = pos;
+    pointer.dataset.dial = temp;
+    for (const option of pointer.options) option.disabled = Math.abs(+option.value-temp)>3;
+    pointer.value=temp;
+    el("pointerResult").textContent="Updates position without moving. Keeps learning and span.";
+  }
+  el("correctPointer").disabled = pointer.disabled = locked || autoBusy || !!holding;
   if (!editing && !autoOn) {
     el("dial").value = temp;
     el("reading").textContent = temp + "°F";
@@ -370,6 +455,7 @@ function render() {
     (stage === 2 ? " of " + span : "");
   renderSchedule();
   renderAuto();
+  renderBacklash();
 }
 async function request(path, method="GET") {
   const cancel = new AbortController();
@@ -386,6 +472,93 @@ async function readState() {
   if (values.length !== 6 || !values.every(Number.isFinite)) throw Error("Waiting for motor status");
   return values;
 }
+const backlashPoints = [56,65,76];
+function validBacklash(value) {
+  return Number.isInteger(value) && value >= 0 && value <= 96;
+}
+async function readBacklash() {
+  const {state: raw} = await request("/text_sensor/BacklashCurve");
+  if (typeof raw !== "string" || !/^\d+,\d+,\d+,-?\d+$/.test(raw)) throw Error("Invalid backlash curve");
+  const [low,mid,high,active] = raw.split(",").map(Number);
+  if (![low,mid,high].every(validBacklash) || !(active === -1 || validBacklash(active)))
+    throw Error("Invalid backlash curve");
+  return {points:[low,mid,high], active};
+}
+let backlashAvailable = false;
+function backlashReady() {
+  return backlashAvailable && online && state?.[0] === 2 && state[1] === state[2] && !state[5] &&
+    autoControl?.mode === "off" && !pending && !holdSession && !autoBusy && !learningBusy && !matching && !saving;
+}
+function backlashDraft() {
+  return backlashPoints.map(t => el("backlash"+t).valueAsNumber);
+}
+function backlashMessage(message, error=false) {
+  setText("backlashResult", message);
+  el("backlashResult").classList.toggle("error", error);
+}
+function renderBacklash() {
+  el("backlashTools").hidden = backlash === null || state?.[0] !== 2;
+  const ready = backlashReady();
+  for (const t of backlashPoints) el("backlash"+t).disabled = !ready;
+  el("saveBacklash").disabled = !ready || !backlashDirty || !backlashDraft().every(validBacklash);
+  setText("saveBacklash", backlashSaving ? "Saving…" : "Save curve");
+  setText("backlashActive", backlash?.active >= 0 ? "Active · " + backlash.active + " half-steps" : "");
+}
+async function pollBacklash() {
+  const revision = backlashRevision;
+  if (!backlashSaving && !pending && !holdSession) {
+    try {
+      const curve = await readBacklash();
+      if (revision === backlashRevision) {
+        backlash = curve;
+        backlashAvailable = true;
+        if (!backlashDirty) backlashPoints.forEach((t,i) => {
+          const input = el("backlash"+t);
+          if (input.valueAsNumber !== curve.points[i]) input.value = curve.points[i];
+        });
+      }
+    } catch {
+      if (revision === backlashRevision) backlashAvailable = false;
+    }
+    renderBacklash();
+  }
+  setTimeout(pollBacklash, 5000);
+}
+for (const t of backlashPoints) el("backlash"+t).oninput = () => {
+  const draft = backlashDraft();
+  const valid = draft.every(validBacklash);
+  backlashDirty = !valid || draft.join() !== backlash?.points.join();
+  backlashMessage(!valid ? "Enter whole numbers from 0 to 96." :
+    backlashDirty ? "Unsaved change." : "", !valid);
+  renderBacklash();
+};
+el("saveBacklash").onclick = async () => {
+  const points = backlashDraft();
+  if (!backlashReady() || !backlashDirty || !points.every(validBacklash)) return;
+  backlashSaving = pending = true;
+  ++backlashRevision;
+  backlashMessage("Saving…");
+  render();
+  try {
+    await request("/text/SetBacklashCurve/set?value=" + encodeURIComponent(points.join()), "POST");
+    for (let i=0; i<8; i++) {
+      await new Promise(resolve => setTimeout(resolve, 500));
+      const confirmed = await readBacklash();
+      backlash = confirmed;
+      if (confirmed.points.join() !== points.join()) continue;
+      backlashDirty = false;
+      backlashAvailable = true;
+      backlashMessage("Saved. Motor did not move.");
+      return;
+    }
+    throw Error("No confirmation");
+  } catch {
+    backlashMessage("Save unconfirmed. Check the values before retrying.", true);
+  } finally {
+    backlashSaving = pending = false;
+    render();
+  }
+};
 async function poll() {
   if (!pending) {
     try {
@@ -520,7 +693,21 @@ el("dial").oninput = () => {
 el("apply").onclick = () => {
   const value = Number(el("dial").value);
   editing = false;
-  command("/number/Setpoint/set?value=" + value, data => data[4] === value);
+  command("/number/Setpoint/set?value=" + value, data => data[0] === 2 && data[4] === value);
+};
+el("correctPointer").onclick = async () => {
+  const [,pos,,span,temp] = state;
+  const dial = Number(el("pointerF").value);
+  if (dial===temp || Math.abs(dial-temp)>3) {
+    el("pointerResult").textContent = "Choose a different reading within 3°F.";
+    return;
+  }
+  if (!confirm("Pointer at "+dial+"°F and fork engaged? Save without moving the motor?")) return;
+  const matches = s => s[0]===2 && s[1]===s[2] && s[1]!==pos &&
+    s[1]>=0 && s[1]<=span && s[3]===span && s[4]===dial;
+  editing=false;
+  await command("/text/CorrectPointer/set?value="+encodeURIComponent(pos+","+dial),matches);
+  el("pointerResult").textContent = matches(state) ? "Saved "+dial+"°F. Learning kept." : "Position not confirmed.";
 };
 el("reset").onclick = () => {
   if (confirm("Clear the saved positions and learned offsets and start alignment here?")) {
@@ -544,20 +731,24 @@ function displayTime(m) {
 function readForm() {
   const minutes = name => el(name).valueAsNumber / 60000;
   return [Number(el("scheduleEnabled").checked), minutes("bedTime"), Number(el("bedTemp").value),
-          minutes("wakeTime"), Number(el("wakeTemp").value)];
+          minutes("wakeTime"), Number(el("wakeTemp").value),
+          ...(el("dayEnabled").checked ? [minutes("dayTime"),Number(el("dayTemp").value)] : [])];
 }
-function validPlan([enabled, bed, night, wake, day]) {
+function validPlan([enabled, bed, night, wake, day, midday, dayF]) {
   const time = m => Number.isInteger(m) && m >= 0 && m < 1440;
   const temp = f => Number.isInteger(f) && f >= minF && f <= maxF;
   return (enabled === 0 || enabled === 1) && time(bed) && time(wake) &&
-    bed !== wake && temp(night) && temp(day);
+    bed !== wake && temp(night) && temp(day) &&
+    (midday === undefined || (time(midday) && temp(dayF) && midday !== wake &&
+      (midday-wake+1440)%1440 < (bed-wake+1440)%1440));
 }
 function scheduleMessage(text, error = false) {
   el("scheduleMessage").textContent = text;
   el("scheduleMessage").classList.toggle("error", error);
 }
 function scheduleSummary() {
-  const [enabled, bed, night, wake, day, now] = schedule;
+  const [enabled, bed, night, wake, day, midday, dayF] = schedule.slice(0,-1);
+  const now = schedule.at(-1);
   if (dirty && el("scheduleEnabled").checked !== !!enabled)
     return enabled ? "Save to turn off the schedule." : "Save to turn on the schedule.";
   if (!enabled) return "Schedule off";
@@ -565,14 +756,16 @@ function scheduleSummary() {
   if (state[0] !== 2) return "Paused until you finish calibration.";
   if (now < 0) return "Paused until the thermostat clock syncs.";
   const remaining = m => (m - now + 1440) % 1440 || 1440;
-  const bedtime = remaining(bed) < remaining(wake);
-  const next = bedtime ? bed : wake;
-  return "Next · " + (bedtime ? night : day) + "°F at " + displayTime(next) +
+  const events = [[bed,night],[wake,day]];
+  if (midday !== undefined) events.push([midday,dayF]);
+  const [next,temp] = events.sort((a,b)=>remaining(a[0])-remaining(b[0]))[0];
+  return "Next · " + temp + "°F at " + displayTime(next) +
     (next <= now ? " tomorrow" : "");
 }
 function renderSchedule() {
   if (!schedule) return;
-  const minute = schedule[5];
+  el("dayTime").disabled = el("dayTemp").disabled = !el("dayEnabled").checked;
+  const minute = schedule.at(-1);
   el("clock").textContent = minute < 0 ? "Syncing clock · Eastern time" : "Thermostat · " + displayTime(minute) + " ET";
   el("scheduleStatus").textContent = scheduleSummary();
   el("scheduleForm").classList.toggle("edited",dirty);
@@ -584,8 +777,8 @@ function renderSchedule() {
 async function readSchedule() {
   const result = await request("/text_sensor/Schedule");
   const data = result.state.split(",").map(Number);
-  if (data.length !== 6 || !validPlan(data) || !Number.isInteger(data[5]) ||
-      data[5] < -1 || data[5] > 1439) throw Error("Waiting for schedule");
+  if (![6,8].includes(data.length) || !validPlan(data.slice(0,-1)) || !Number.isInteger(data.at(-1)) ||
+      data.at(-1) < -1 || data.at(-1) > 1439) throw Error("Waiting for schedule");
   return data;
 }
 async function pollSchedule() {
@@ -594,33 +787,36 @@ async function pollSchedule() {
     try {
       const data = await readSchedule();
       if (revision === scheduleRevision) {
-        if (!dirty && (!schedule || data.slice(0,5).join() !== schedule.slice(0,5).join())) {
+        if (!dirty && (!schedule || data.slice(0,-1).join() !== schedule.slice(0,-1).join())) {
           el("scheduleEnabled").checked = !!data[0];
           el("bedTime").value = inputTime(data[1]);
           el("bedTemp").value = data[2];
           el("wakeTime").value = inputTime(data[3]);
           el("wakeTemp").value = data[4];
+          el("dayEnabled").checked = data.length === 8;
+          el("dayTime").value = inputTime(data.length===8 ? data[5] : (data[3]+180)%1440);
+          el("dayTemp").value = data.length===8 ? data[6] : data[4];
           scheduleMessage("");
         }
         schedule = data;
         renderSchedule();
-        if (data[5] === -1 && Date.now() >= nextClockAttempt && !holdSession) {
+        if (data.at(-1) === -1 && Date.now() >= nextClockAttempt && !holdSession) {
           nextClockAttempt = Date.now() + 30000;
           await request("/text/ClockSeed/set?value=" + Math.floor(Date.now() / 1000), "POST");
         }
       }
     } catch {
       if (!schedule) el("scheduleStatus").textContent = "Waiting for the schedule…";
-      else if (revision === scheduleRevision) schedule[5] = -1;
+      else if (revision === scheduleRevision) schedule[schedule.length-1] = -1;
     }
   }
-  setTimeout(pollSchedule, !schedule || schedule[5] < 0 ? 2500 : 10000);
+  setTimeout(pollSchedule, !schedule || schedule.at(-1) < 0 ? 2500 : 10000);
 }
 function editSchedule() {
   const draft = readForm();
-  dirty = draft.join() !== schedule.slice(0,5).join();
+  dirty = draft.join() !== schedule.slice(0,-1).join();
   if (draft[1] === draft[3]) scheduleMessage("Choose different times for bedtime and wake-up.", true);
-  else if (!validPlan(draft)) scheduleMessage("Enter both times and temperatures.", true);
+  else if (!validPlan(draft)) scheduleMessage(draft.length===7 ? "Set Daytime after wake-up and before bedtime." : "Enter both times and temperatures.", true);
   else scheduleMessage(dirty ? "Unsaved changes" : "");
   renderSchedule();
 }
@@ -640,7 +836,7 @@ el("scheduleForm").onsubmit = async event => {
     for (let i = 0; i < 6; i++) {
       await new Promise(resolve => setTimeout(resolve, 200));
       const data = await readSchedule();
-      if (data.slice(0,5).join() !== draft.join()) continue;
+      if (data.slice(0,-1).join() !== draft.join()) continue;
       schedule = data;
       dirty = false;
       scheduleMessage("Saved on the thermostat.");
@@ -711,7 +907,7 @@ function autoReady() {
   if (!state || state[0] !== 2) return "Finish calibration before enabling auto adjust.";
   if (!roomData || roomData[0] !== "matched") return "Match the room probe before enabling auto adjust.";
   if (!schedule) return "Waiting for schedule and clock status.";
-  if (schedule[0] && schedule[5] < 0) return "Sync the thermostat clock before enabling auto adjust.";
+  if (schedule[0] && schedule.at(-1) < 0) return "Sync the thermostat clock before enabling auto adjust.";
   if (roomData[2] < 350 || roomData[2] > 1100) return "Check the room reading before enabling Auto adjust.";
   return "Ready";
 }
@@ -745,7 +941,7 @@ function renderAuto() {
       el("autoTarget").value = autoControl.target;
       el("autoTargetValue").textContent = autoControl.target + "°F";
     }
-    el("autoStatus").textContent = autoStatusText[autoControl?.status] || "Checking automatic adjustment…";
+    setText("autoStatus", autoStatusText[autoControl?.status] || "Checking automatic adjustment…");
     el("autoStatus").classList.toggle("alert", autoFault.has(autoControl.status) ||
         ["limit","heat_range"].includes(autoControl.status));
     el("autoScheduleHint").textContent = autoTargetEditing && schedule?.[0]
@@ -783,7 +979,7 @@ async function readHeatCycle() {
   const [onF, offF, lead10, count] = values;
   const noProjection = onF === 0 && offF === 0;
   if ((!noProjection && (onF < 56 || onF > 80 || offF < 56 || offF > 80 || onF < offF)) ||
-      lead10 < 0 || lead10 > 10 || count < 0 || count > 99)
+      lead10 < 0 || lead10 > 20 || count < 0 || count > 99)
     throw Error("Invalid Heat estimate");
   return {onF,offF,lead10,count,noProjection};
 }
@@ -791,18 +987,36 @@ function heatCount(count) { return count + (count === 1 ? " cycle" : " cycles");
 function renderHeatCycle() {
   const output = el("heatCycleLive");
   const enabled = autoControl?.mode === "on" && learning?.mode === "heat";
+  el("heatNow").hidden = !enabled;
+  const status = autoControl?.status;
+  const wait = diagnostics?.[0], rate = diagnostics?.[1];
+  setText("heatWait", !enabled || !online ? "Timing unavailable"
+    : autoFault.has(status) || status === "heat_range" ? "Paused"
+    : status === "heat_request" ? "Requesting heat"
+    : !diagnostics ? "Timing unavailable"
+    : wait ? "Eligible in " + Math.floor(wait/60) + ":" + String(wait%60).padStart(2,"0")
+    : status === "settling" ? "Sampling room" : "Eligible now");
+  setText("heatRate", !online || rate == null || rate === -10000 ? "— °F/min"
+    : (rate > 0 ? "+" : "") + (rate/100).toFixed(2) + " °F/min");
   output.hidden = !enabled;
   el("heatMap").hidden = !enabled;
   if (!enabled) el("heatMap").open = false;
   if (!enabled) return;
   if (!heatCycle) { output.textContent = "Waiting for heat data…"; return; }
-  const lead = heatCycle.lead10 / 10;
+  const idle = status === "heat_hold" || status === "heat_lockout";
+  const predicted = diagnostics?.[7];
   const rows = [
     ["Dial for heat", heatCycle.noProjection ? "—" : heatCycle.onF + "°F"],
     ["Dial after heat", heatCycle.noProjection ? "—" : heatCycle.offF + "°F"],
-    ["Room cutoff", (autoControl.target - lead).toFixed(1) + "°F"],
-    ["Early shutoff", lead.toFixed(1) + "°F"],
-    ["Learning", heatCount(heatCycle.count)]
+    ...(idle && predicted != null && predicted !== -10000
+      ? [["Est. room at heat onset", (predicted/100).toFixed(1) + "°F"]] : []),
+    ...(diagnostics?.[8] ? [["Learned delay", diagnostics[6] + " s"]] : []),
+    ...(status === "heat_request" && diagnostics
+      ? [["Room cutoff", (diagnostics[2]/100).toFixed(1) + "°F"]] : []),
+    ["Rise after cutoff", (heatCycle.lead10/10).toFixed(1) + "°F"],
+    ["Learning", heatCount(heatCycle.count)],
+    ...(diagnostics?.[5] ? [["Typical rise", (diagnostics[3]/100).toFixed(2)+" °F/min"],
+                           ["Typical drop", (diagnostics[4]/100).toFixed(2)+" °F/min"]] : [])
   ];
   const key = JSON.stringify(rows);
   if (key !== output.dataset.key || !output.children.length) {
@@ -815,11 +1029,12 @@ function parseHeatMap(raw) {
   const [version,...entries] = raw.split(";");
   if (version !== "v1" || entries.length > maxF-minF+1) throw Error("Invalid settings");
   const seen = new Set();
-  const valid = (dial,n) => n === 0 ? dial === 0 : dial > minF && dial < maxF;
+  const valid = (dial,n,minimum) => n === 0 ? dial === 0 : dial >= minimum && dial < maxF;
   return entries.map(entry => {
     if (!/^\d{1,2}(,\d{1,2}){4}$/.test(entry)) throw Error("Invalid row");
     const [room,on,starts,off,stops] = entry.split(",").map(Number);
-    if (room < minF || room > maxF || seen.has(room) || !valid(on,starts) || !valid(off,stops))
+    if (room < minF || room > maxF || seen.has(room) ||
+        !valid(on,starts,minF+1) || !valid(off,stops,minF))
       throw Error("Invalid setting");
     seen.add(room);
     return [room,on,starts,off,stops];
@@ -856,6 +1071,24 @@ async function refreshHeatMap() {
 el("settings").addEventListener("toggle",refreshHeatMap);
 el("heatMap").addEventListener("toggle",refreshHeatMap);
 document.addEventListener("visibilitychange",refreshHeatMap);
+async function pollDiagnostics() {
+  // Other polls render the page while this request is in flight.
+  let next = null;
+  if (!document.hidden && autoControl?.mode === "on" && learning?.mode === "heat") {
+    try {
+      const {state} = await request("/text_sensor/HeatDiagnostics");
+      const a = state.split(",").map(Number);
+      if (/^\d+,-?\d+,\d+,\d+,\d+,\d+(,\d+,-?\d+,\d+)?$/.test(state) &&
+          a.every(Number.isSafeInteger) && a[0]<=900 && a[2]>=5400 && a[2]<=8000 &&
+          (a.length===6 || (a[6]>=10 && a[6]<=180 && a[8]<=99 &&
+            (a[7]===-10000 || (a[7]>=500 && a[7]<=12500)))))
+        next = a;
+    } catch {}
+  }
+  diagnostics = next;
+  renderHeatCycle();
+  setTimeout(pollDiagnostics,1000);
+}
 async function pollHeatCycle() {
   try {
     heatCycle = await readHeatCycle();
@@ -934,7 +1167,7 @@ async function sendLearning(value, confirms) {
       if (await confirms(learning)) {
         if (value === "reset") refreshHeatMap();
         el("learningResult").textContent = value === "reset"
-          ? learning.mode === "heat" ? "All learning and Heat release lead reset." : "All learning reset."
+          ? "All learning reset."
           : "Learning mode saved.";
         return;
       }
@@ -1028,6 +1261,8 @@ pollRoom();
 pollAuto();
 pollLearning();
 pollHeatCycle();
+pollDiagnostics();
+pollBacklash();
 
 // The chart consumes only timestamped readings from this controller. Nothing
 // in this block can write to the motor, room target, or learning settings.
@@ -1149,14 +1384,15 @@ pollHeatCycle();
     for (const raw of csv.trim().split(/\r?\n/)) {
       if (!raw) continue;
       const fields = raw.split(",");
-      if (fields.length !== 7 || fields.some(v => v && !/^-?\d+$/.test(v))) continue;
-      const [at,room,target,dial,mode,trim,count] = fields.map(v => v === "" ? null : Number(v));
+      if (![7,9].includes(fields.length) || fields.some(v => v && !/^-?\d+$/.test(v))) continue;
+      const [at,room,target,dial,mode,trim,count,older,newer] = fields.map(v => v === "" ? null : Number(v));
       if (!(at >= 1767225600 && at < 4102444800) || mode == null || mode < 0 || mode > 4 ||
           count == null || count < 0 || count > 99 || (room != null && (room < 50 || room > 1250)) ||
           (target != null && (target < minF || target > maxF)) ||
           (dial != null && (dial < minF*10 || dial > maxF*10)) ||
-          (trim != null && (mode === 4 ? trim < 0 || trim > 10 : Math.abs(trim) > 40))) continue;
-      rows.push({at, room:room == null ? null : room/10, target, dial:dial == null ? null : dial/10,
+          (trim != null && (mode === 4 ? trim < 0 || trim > 20 : Math.abs(trim) > 40))) continue;
+      if (fields.length===9 && (mode!==4 || older==null || newer==null || newer<0 || (older<=newer && older!==0) || newer>older || older>300)) continue;
+      rows.push({at, older, newer, room:room == null ? null : room/10, target, dial:dial == null ? null : dial/10,
         mode, trim:mode === 4 ? (trim == null ? null : trim/10) :
           mode >= 2 && count >= 2 && trim != null ? trim/10 : null, count,raw});
     }
@@ -1184,15 +1420,77 @@ pollHeatCycle();
     el("histDial").textContent = temperature(r.dial);
     const mode = r.mode === 2 ? "heat" : "cool";
     el("historyLearning").textContent = r.mode === 4
-      ? (r.count ? heatCount(r.count) + (r.trim == null ? "" : " · " + r.trim.toFixed(1) + "°F early") : "Learning first cycle")
+      ? (r.count ? heatCount(r.count) + (r.trim == null ? "" : " · " + r.trim.toFixed(1) + "°F expected rise") : "Learning first cycle")
       : r.mode === 0 ? "Auto off" : r.mode === 1 ? "Learning off" :
       r.trim == null ? "Learning · " + r.count + " of 2" :
       "Auto " + mode + " · " + signed(r.trim) + " offset · " + r.count + " observations";
+    if (r.older && r.newer===0) el("historyTime").textContent += " · Heat requested";
     cursor.setAttribute("aria-valuetext",when + ", room " + temperature(r.room) + ", " +
       el("histGoalLabel").textContent + " " + el("histGoal").textContent + ", dial " + temperature(r.dial));
     el("histMarker").setAttribute("transform","translate(" + chartX(r.at) + " 0)");
   }
 
+  const views = el("views").querySelectorAll("button");
+  let evidenceTimer, evidenceId=0;
+  async function evidence() {
+    clearTimeout(evidenceTimer);
+    const id = ++evidenceId;
+    if (el("performance").hidden || document.hidden) return;
+    const box = el("evidence");
+    try {
+      const {state} = await request("/text_sensor/HeatMap");
+      if (id!==evidenceId) return;
+      const rows = parseHeatMap(state);
+      const line = (key,n) => "<div><span>"+key+"</span><strong>"+n+(n===1?" sample":" samples")+"</strong></div>";
+      let html = heatCycle ? line("Rise after cutoff",heatCycle.count) : "";
+      if (diagnostics) html += line("Room rates",diagnostics[5]);
+      if (diagnostics?.[8] != null) html += line("Heat delay",diagnostics[8]);
+      for (const [room,on,starts,off,stops] of rows) {
+        if (starts) html += line(room+"°F · Call "+on+"°F",starts);
+        if (stops) html += line(room+"°F · Release "+off+"°F",stops);
+      }
+      box.innerHTML = html || "No observations yet.";
+    } catch { if (id===evidenceId) box.textContent = "Learning unavailable."; }
+    if (id===evidenceId) evidenceTimer=setTimeout(evidence,15000);
+  }
+  for (const b of views) b.onclick = () => {
+    for (const v of views) {
+      v.setAttribute("aria-pressed",String(v===b));
+      el(v.getAttribute("aria-controls")).hidden = v!==b;
+    }
+    evidence();
+    draw();
+  };
+  document.addEventListener("visibilitychange",evidence);
+  function performanceStats(bands,latest) {
+    let seconds=0, within=0, error=0, peak=0, tracked=0, starts=0;
+    let k=0;
+    for (let i=1;i<visible.length;i++) {
+      const a=visible[i-1], b=visible[i], dt=b.at-a.at;
+      if (a.mode!==4 || b.mode!==4 || dt<=0 || dt>(b.at>latest-3480?95:330)) continue;
+      if (a.older!=null && b.older!=null) {
+        tracked+=dt;
+        while (k<bands.length && bands[k][0]<=b.at) {
+          if (bands[k][0]>a.at) starts++;
+          k++;
+        }
+      }
+      if (a.room==null || b.room==null || !a.target || a.target!==b.target) continue;
+      seconds+=dt;
+      for (const r of [a,b]) {
+        const delta=r.room-r.target;
+        error+=Math.abs(delta)*dt/2;
+        if (Math.abs(delta)<=0.5) within+=dt/2;
+        peak=Math.max(peak,delta);
+      }
+    }
+    el("avgError").textContent=seconds ? (error/seconds).toFixed(2)+"°F" : "—";
+    el("peakError").textContent=seconds ? peak.toFixed(1)+"°F" : "—";
+    el("inBand").textContent=seconds ? Math.round(100*within/seconds)+"%" : "—";
+    el("frequency").textContent=tracked>=900 ? (starts*3600/tracked).toFixed(1) : "—";
+    const duration = s => s<3600 ? Math.round(s/60)+" min" : (s/3600).toFixed(1)+" h";
+    el("coverage").textContent="Auto Heat · "+duration(seconds)+" sampled · "+duration(tracked)+" tracked for requests";
+  }
   function draw() {
     const latest = samples.length ? samples[samples.length-1].at : Math.floor(Date.now()/1000);
     visible = samples.filter(row => row.at > latest - span*3600);
@@ -1213,6 +1511,25 @@ pollHeatCycle();
     const text = (x,y,align,value) => '<text x="'+x+'" y="'+y+'" text-anchor="'+align+'">'+value+'</text>';
     const grid = at => '<path stroke="#d2dcd7" d="M'+left+' '+at+'H'+right+'"/>';
     let svg = '<svg viewBox="0 0 '+w+' 284" role="img" aria-label="Room, target and dial in Fahrenheit with learned offset over time">';
+    // Each interval describes only the preceding five minutes. Merge the
+    // overlapping reports without extending a request through missing data.
+    const bands = [];
+    for (const r of visible) {
+      if (!r.older) continue;
+      const a = Math.max(start,r.at-r.older), b = r.at-r.newer;
+      if (a>=b) continue;
+      const prev = bands[bands.length-1];
+      if (prev && a<=prev[1]) prev[1]=Math.max(prev[1],b);
+      else bands.push([a,b]);
+    }
+    performanceStats(bands,latest);
+    el("heatKey").hidden = !bands.length;
+    let shading = "";
+    for (const [a,b] of bands) {
+      const x = Math.min(right-1,chartX(a));
+      shading += "M"+x+" "+top+"H"+Math.max(x+1,chartX(b))+"V"+bottom+"H"+x+"Z";
+    }
+    if (shading) svg += '<path id="heatBands" fill="#f8d5ac" fill-rule="nonzero" d="'+shading+'"><title>Heat requested</title></path>';
     for (let i=0;i<=4;i++) {
       const value = lo+step*i;
       svg += grid(y(value)) + text(left-7,y(value)+4,"end",value+"°");

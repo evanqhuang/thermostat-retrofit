@@ -14,16 +14,19 @@ int main(){
     const auto first=c.decide(p,map,g,pos,2983,30100,fast,fast,true,nullptr);
     ++n;
     if(first){
-      assert(*first>=position_for(57,2983) && *first<=position_for(78,2983));
-      if(*first>pos)assert(fast<=g*100-60 && p[2]>0);
+      assert(*first==0 || (*first>=position_for(67,2983) && *first<=position_for(78,2983)));
+      if(*first>pos)assert(fast<=g*100-50 && p[2]>0);
     }
+    if (g<=61) assert(!p[2] && first.value_or(pos)==0);
+    if (!p[2]) assert(first.value_or(pos)==0);
     if(p[2]>0){
+      assert(p[2]==56 && g>61);
       const int running=first.value_or(pos);
       auto normal=c;
       auto profile=p;
-      assert(normal.decide(profile,map,g,running,2983,55100,g*100,g*100,true,nullptr)==124);
+      assert(normal.decide(profile,map,g,running,2983,55100,g*100,g*100,true,nullptr)==0);
       auto stop=c.decide(p,map,g,running,2983,30200,0,0,false,"probe");
-      assert(stop && *stop==124 && *stop<running && p[2]<0);
+      assert(stop && *stop==0 && *stop<running && p[2]<0);
       assert(!c.decide(p,map,g,*stop,2983,9900000,fast,fast,true,nullptr));
     }
   }

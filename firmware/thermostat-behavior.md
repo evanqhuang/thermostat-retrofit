@@ -16,10 +16,12 @@ As a room cools, the heat starts at one temperature. As it warms, the heat stops
 
 ## How Auto responds
 
-With a 70°F room target, Heat first requests a 66°F dial setting when the room has cooled enough. The first time the room reaches 70°F it backs off to 62°F. At the 65°F overnight target, those settings shift to 61°F and 57°F. The estimates reflect the observed difference between the old dial and the room probe. A single 65°F dial setting cannot certify that the heat has switched.
+With a 70°F room target, Auto Heat watches the recent averages and estimates where the temperature will be when the room starts warming. For example, at 69°F the starting dial setting is typically 76°F. Previous successful requests can raise that setting up to 78°F. Auto returns the dial to the calibrated 56°F mark to release heat, including at the 65°F overnight target.
 
-Watch the graph after the dial drops. If the room continues from 70.0°F to 70.3°F over the next five minutes during a clean cycle, the controller can release at 69.7°F next time. Repeated observations smooth out individual peaks. Changing the target during a cycle discards that observation. Cool retains the previous gradual corrections.
+The room can keep warming after the dial drops. Auto learns that rise over the next five minutes and tracks how long it takes for the room to warm after a request. The expected rise after release sets the cutoff. Faster warming can bring it forward. Cooling influences when the next request begins. It allows at least 15 minutes between starts and five minutes after release. A room that loses heat quickly can still dip below target during this wait.
+
+Check **Mode & learning** for the estimated temperature at heat onset while waiting, and the room cutoff during a request. Changing the target during a cycle discards that observation. Cool retains the previous gradual corrections.
 
 Use the 7d view to compare the peaks and troughs during similar scheduled periods. Check that a downward step is followed by a leveling room temperature, especially if the mechanism has slipped before. Heat can stop asking for warmth but cannot actively cool the room.
 
-See [Auto adjust and learning](thermostat-retrofit-setup.md#auto-adjust-and-learning) for timing, limits and recovery.
+See [Auto adjust and learning](thermostat-retrofit-setup.md#auto-and-learning) for timing, limits and recovery.
