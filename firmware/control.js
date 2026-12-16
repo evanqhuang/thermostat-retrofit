@@ -62,6 +62,11 @@ details small,#autoResult,#autoAvailability,#saveWarning{display:block;margin-to
 #autoControl button{font-size:16px}
 #autoScheduleHint{display:block;font-size:15px;margin-top:9px}
 #autoScheduleHint:empty{display:none}
+#windowBoost{border-top:1px solid #cadbd4;margin-top:14px;padding-top:12px}
+#windowBoost .row{margin:6px 0}
+#windowBoostStatus{display:block;margin:5px 0}
+#windowBoostToggle:disabled{opacity:.58;cursor:default}
+#windowBoostStatus:empty{display:none}
 #heatCycleLive{margin:10px 0}
 #heatCycleLive>div{display:flex;justify-content:space-between;gap:8px;padding:7px 0}
 #heatCycleLive dd{margin:0;font-weight:600}
@@ -74,11 +79,11 @@ details small,#autoResult,#autoAvailability,#saveWarning{display:block;margin-to
 #settings p{font-size:16px;color:var(--muted);margin:6px 0}
 #settings summary small,#motorInfo summary small{margin:0 0 0 auto}
 #manualRoom{margin:0 0 12px}
-#autoEnabled{appearance:none;-webkit-appearance:none;width:48px;height:28px;flex:none;cursor:pointer;
+#autoEnabled,#windowBoostToggle{appearance:none;-webkit-appearance:none;width:48px;height:28px;flex:none;cursor:pointer;
   margin:0;border-radius:16px;background:#657675;padding:3px}
-#autoEnabled:before{content:"";display:block;width:22px;height:22px;border-radius:50%;background:white}
-#autoEnabled:checked{background:#126459}
-#autoEnabled:checked:before{transform:translateX(20px)}
+#autoEnabled:before,#windowBoostToggle:before{content:"";display:block;width:22px;height:22px;border-radius:50%;background:white}
+#autoEnabled:checked,#windowBoostToggle:checked{background:#126459}
+#autoEnabled:checked:before,#windowBoostToggle:checked:before{transform:translateX(20px)}
 #learning select{min-height:44px;border:1px solid #b6c6c2;border-radius:10px;padding:0 8px;
   background:white;color:inherit;font:inherit}
 #learning .row{align-items:end}
@@ -174,7 +179,7 @@ details small,#autoResult,#autoAvailability,#saveWarning{display:block;margin-to
   .event svg{display:none}
   .event input,.event select{padding:0 4px}
 }
-#autoEnabled,#scheduleEnabled{width:52px;height:32px;padding:5px;margin:6px 0}
+#autoEnabled,#scheduleEnabled,#windowBoostToggle{width:52px;height:32px;padding:5px;margin:6px 0}
 #history{margin:16px 0 8px}
 #historyTime{color:var(--muted);font-weight:500}
 #historyLearning{font-weight:500}
@@ -204,6 +209,15 @@ details small,#autoResult,#autoAvailability,#saveWarning{display:block;margin-to
       <div id="autoStop"></div>
     </div>
     <small id="autoScheduleHint"></small>
+    <section id="windowBoost" aria-labelledby="windowBoostTitle">
+      <div class="row">
+        <label for="windowBoostToggle"><strong id="windowBoostTitle">Window Open</strong> <small id="windowBoostMode">Off</small></label>
+        <input id="windowBoostToggle" type="checkbox" role="switch" aria-labelledby="windowBoostTitle" aria-describedby="windowBoostHelp windowBoostInfo" disabled>
+      </div>
+      <div id="windowBoostDetails" hidden><small id="windowBoostInfo"></small></div>
+      <small id="windowBoostHelp">Adds up to 2°F, capped at 72°F. Stays on until you switch it off or the schedule changes.</small>
+      <small id="windowBoostStatus" role="status">Checking window status…</small>
+    </section>
   </div>
   <small id="autoResult" role="status"></small>
 </section>
@@ -334,8 +348,8 @@ details small,#autoResult,#autoAvailability,#saveWarning{display:block;margin-to
     <details id="heatMap" hidden>
       <summary>Learned dial settings</summary>
       <small id="heatMapStatus" role="status"></small>
-      <table hidden aria-label="Dial settings by room temperature">
-        <thead><tr><th scope="col">Room</th><th scope="col">Heat</th><th scope="col">Back off</th></tr></thead>
+      <table hidden aria-label="Dial settings by wall temperature">
+        <thead><tr><th scope="col">Wall</th><th scope="col">Heat</th><th scope="col">Back off</th></tr></thead>
         <tbody id="heatMapRows"></tbody>
       </table>
     </details>
@@ -344,9 +358,9 @@ details small,#autoResult,#autoAvailability,#saveWarning{display:block;margin-to
   </div>
   <details><summary>How Auto works</summary>
     <p>Auto adjusts the dial to reach your room target. Stop leaves the dial in place.</p>
-    <p>Heat starts with 30 seconds of readings and builds a 3-minute rolling average. Auto predicts the room temperature when heat will arrive and waits at least 15 minutes between requests.</p>
-    <p>Cooling affects when heat starts. Auto uses the expected rise after cutoff (up to 2°F) and recent warming to decide when to return the dial to ${minF}°F. It can’t sense the heat switch.</p>
-    <p>If warming is slow after 12 minutes, Auto can raise the dial up to 2°F once.</p>
+    <p>Auto Heat collects 30 seconds of fresh readings at startup. It uses the latest 15 seconds to check the room temperature and whether it’s warming.</p>
+    <p>Auto can request heat at 0.5°F below target when the room is level or cooling. It returns the dial to ${minF}°F at 0.5°F above target, up to ${maxF}°F. A new request ends the current learning period. The forecast and rise after cutoff are for information only. Auto can’t sense the heat switch.</p>
+    <p>Heat requests have no fixed time limit. After 12 minutes, Auto checks for a net rise of at least 0.3°F from the start of the attempt. If the rise is smaller, Auto can raise the dial up to 2°F once. If it can’t retry, it lowers the dial and pauses.</p>
     <p>Cool learns a dial offset after two stable recoveries. None skips learning.</p>
   </details>
 </details>
@@ -857,7 +871,7 @@ function showRoom(status, mv, tenths, ref) {
   const readable = hasTemp || status === "range";
   const hints = {
     estimate: "Estimate · Match to a thermometer after the probe settles.",
-    matched: "Matched at " + (ref/10).toFixed(1) + "°F.",
+    matched: "Wall probe matched at " + (ref/10).toFixed(1) + "°F. Room includes a −1.2°F desk adjustment.",
     range: "Outside the expected room range. Check the probe or match a thermometer.",
     high: "High input. Check for a loose wire between D32 and GND.",
     low: "Low input. Check for a short between D32 and GND.",
@@ -884,8 +898,8 @@ const autoStatusText = {
   warmer: "Turning up", cooler: "Turning down",
   passive_cool: "Waiting to cool", passive_warm: "Waiting to warm",
   recovering: "Nearer target", limit: "Adjustment limit reached",
-  heat_request: "Heat requested", heat_release: "Lowering dial", heat_coast: "Checking cooldown",
-  heat_hold: "No heat requested", heat_lockout: "Between cycles",
+  heat_request: "Heat requested", heat_release: "Lowering dial", heat_coast: "Measuring residual heat",
+  heat_hold: "No heat requested",
   heat_range: "Dial limit. Check the lever.",
   heat_fault: "Paused. Check the lever and heat, then restart Auto.",
   heat_no_response: "No warming. Check the lever and heat, then restart Auto.",
@@ -893,6 +907,102 @@ const autoStatusText = {
   rack: "Paused. Calibrate the rack.", storage: "Paused. Position not saved."
 };
 const autoFault = new Set(["probe", "clock", "rack", "storage", "heat_fault", "heat_no_response"]);
+let windowMode = null, windowBusy = false, windowRequested = null, windowError = "", windowStale = false;
+async function readWindowMode() {
+  const {state: raw} = await request("/text_sensor/WindowMode");
+  const [mode, remaining, outdoor, desk, target] = raw.split(",");
+  if (mode === "off") return {mode};
+  if (mode !== "on" || ![remaining,outdoor,desk,target].every(v => /^-?\d+$/.test(v)) ||
+      Number(remaining) < 0) throw Error("Invalid window boost status");
+  return {mode, remaining:Number(remaining), outdoor:Number(outdoor), desk:Number(desk), target:Number(target)};
+}
+function renderWindowBoost() {
+  const active = windowMode?.mode === "on";
+  const stale = !online || windowStale;
+  const label = active ? "Active" : "Off";
+  setText("windowBoostMode", windowMode ? label + (stale ? " · last confirmed" : "") : "");
+  el("windowBoostDetails").hidden = !active;
+  el("windowBoostHelp").hidden = active;
+  if (active) {
+    const mins = Math.ceil(windowMode.remaining / 60);
+    const duration = mins >= 60 ? Math.floor(mins/60) + " hr " + mins%60 + " min" : mins + " min";
+    const remaining = mins ? duration + " until schedule change" : "Until switched off";
+    setText("windowBoostInfo", "Target " + windowMode.target + "°F · " + remaining +
+      " · DC at start " + (windowMode.outdoor/10).toFixed(1) + "°F · Estimated desk " + (windowMode.desk/10).toFixed(1) + "°F");
+  } else setText("windowBoostInfo", "");
+  const eligible = autoControl?.mode === "on" && learning?.mode === "heat" &&
+    autoControl.target >= 62 && autoControl.target <= 71 &&
+    ["heat_hold","heat_coast"].includes(autoControl.status) &&
+    state?.[0] === 2 && state[1] === state[2] && !state[5];
+  const toggle = el("windowBoostToggle");
+  toggle.checked = windowBusy ? windowRequested === "on" : active;
+  toggle.disabled = windowBusy || !online || !windowMode || (!active && (!eligible || stale));
+  const reason = autoControl?.mode !== "on" || learning?.mode !== "heat"
+    ? "Available with Auto Heat."
+    : autoControl.target < 62 || autoControl.target > 71
+      ? "Use an Auto target from 62–71°F."
+      : "Wait for the current heat cycle to finish.";
+  setText("windowBoostStatus", windowBusy ? (windowRequested === "off" ? "Stopping…" : "Checking DC weather…")
+    : windowError || (stale ? "Waiting for the thermostat…" : !windowMode ? "Checking window status…"
+      : !active && !eligible ? reason : ""));
+}
+async function pollWindowMode() {
+  if (!windowBusy) {
+    const prior = windowMode;
+    try {
+      const fresh = await readWindowMode();
+      if (!windowBusy && windowMode === prior) {
+        if (fresh.mode !== prior?.mode) windowError = "";
+        windowMode = fresh;
+        windowStale = false;
+      }
+    } catch { if (!windowBusy && windowMode === prior) windowStale = true; }
+    renderWindowBoost();
+  }
+  setTimeout(pollWindowMode, 2000);
+}
+async function sendWindowBoost(value) {
+  if (windowBusy || !online) return;
+  windowBusy = true; windowRequested = value; windowError = ""; renderWindowBoost();
+  try {
+    let command = "off";
+    if (value !== "off") {
+      if (autoControl?.mode !== "on" || learning?.mode !== "heat" || autoControl.target < 62 || autoControl.target > 71 || state?.[0] !== 2 || state[1] !== state[2] || state[5] ||
+          !["heat_hold","heat_coast"].includes(autoControl.status)) throw Error("Use Auto Heat at 62–71°F and wait until heat is idle.");
+      const controller = new AbortController(), timer = setTimeout(() => controller.abort(), 6000);
+      let observation;
+      try {
+        const response = await fetch("https://api.weather.gov/stations/KDCA/observations/latest", {
+          mode:"cors", credentials:"omit", referrerPolicy:"no-referrer", signal:controller.signal, cache:"no-store"
+        });
+        if (!response.ok) throw Error("Weather service unavailable.");
+        observation = await response.json();
+      } finally { clearTimeout(timer); }
+      const props = observation?.properties, epoch = Date.parse(props?.timestamp) / 1000;
+      const now = Date.now()/1000;
+      if (props?.temperature?.unitCode !== "wmoUnit:degC" || !Number.isFinite(props.temperature.value) ||
+          !Number.isFinite(epoch) || epoch > now || now-epoch > 3600) throw Error("Weather reading is missing, invalid, or older than 60 minutes.");
+      command = `on,${Math.round(props.temperature.value*9/5*10+320)},${Math.floor(epoch)}`;
+    }
+    await request("/text/WindowCommand/set?value=" + encodeURIComponent(command), "POST");
+    for (let i=0; i<8; i++) {
+      await new Promise(resolve => setTimeout(resolve,400));
+      windowMode = await readWindowMode();
+      windowStale = false;
+      if (windowMode.mode === value) return;
+    }
+    throw Error("No confirmation from thermostat.");
+  } catch (err) {
+    windowError = err?.message?.startsWith("HTTP 4") && value === "on"
+      ? "Thermostat declined the boost. It may be too warm outside or the target limit was reached."
+      : err?.message || "Window switch failed. Try again.";
+  } finally {
+    windowBusy = false;
+    windowRequested = null;
+    renderWindowBoost();
+  }
+}
+el("windowBoostToggle").onchange = () => sendWindowBoost(el("windowBoostToggle").checked ? "on" : "off");
 async function readAuto() {
   const {state: raw} = await request("/text_sensor/RoomControl");
   const [mode, targetText, status] = raw.split(",");
@@ -954,6 +1064,7 @@ function renderAuto() {
     autoBusy || learningBusy || !online || autoFault.has(autoControl?.status) ||
     autoControl?.status === "heat_request";
   el("learningMode").disabled = !learning || modeLocked;
+  renderWindowBoost();
   const observations = learning?.count || 0;
   const learned = learning && learning.mode !== "none";
   const offset = learning ? learning.offset / 10 : 0;
@@ -1003,9 +1114,10 @@ function renderHeatCycle() {
   if (!enabled) el("heatMap").open = false;
   if (!enabled) return;
   if (!heatCycle) { output.textContent = "Waiting for heat data…"; return; }
-  const idle = status === "heat_hold" || status === "heat_lockout";
+  const idle = status === "heat_hold" || status === "heat_coast";
   const predicted = diagnostics?.[7];
   const rows = [
+    ...(windowMode?.mode === "on" ? [["Window boost target", windowMode.target + "°F"]] : []),
     ["Dial for heat", heatCycle.noProjection ? "—" : heatCycle.onF + "°F"],
     ["Dial after heat", heatCycle.noProjection ? "—" : heatCycle.offF + "°F"],
     ...(idle && predicted != null && predicted !== -10000
@@ -1079,7 +1191,7 @@ async function pollDiagnostics() {
       const {state} = await request("/text_sensor/HeatDiagnostics");
       const a = state.split(",").map(Number);
       if (/^\d+,-?\d+,\d+,\d+,\d+,\d+(,\d+,-?\d+,\d+)?$/.test(state) &&
-          a.every(Number.isSafeInteger) && a[0]<=900 && a[2]>=5400 && a[2]<=8000 &&
+          a.every(Number.isSafeInteger) && a[0]<=30 && a[2]>=5400 && a[2]<=8000 &&
           (a.length===6 || (a[6]>=10 && a[6]<=180 && a[8]<=99 &&
             (a[7]===-10000 || (a[7]>=500 && a[7]<=12500)))))
         next = a;
@@ -1259,6 +1371,7 @@ poll();
 pollSchedule();
 pollRoom();
 pollAuto();
+pollWindowMode();
 pollLearning();
 pollHeatCycle();
 pollDiagnostics();
@@ -1420,7 +1533,7 @@ pollBacklash();
     el("histDial").textContent = temperature(r.dial);
     const mode = r.mode === 2 ? "heat" : "cool";
     el("historyLearning").textContent = r.mode === 4
-      ? (r.count ? heatCount(r.count) + (r.trim == null ? "" : " · " + r.trim.toFixed(1) + "°F expected rise") : "Learning first cycle")
+      ? (r.count ? heatCount(r.count) + (r.trim == null ? "" : " · " + r.trim.toFixed(1) + "°F historical rise") : "Learning first cycle")
       : r.mode === 0 ? "Auto off" : r.mode === 1 ? "Learning off" :
       r.trim == null ? "Learning · " + r.count + " of 2" :
       "Auto " + mode + " · " + signed(r.trim) + " offset · " + r.count + " observations";

@@ -16,6 +16,7 @@ esphome:
     - rack_memory.h
     - room_probe.h
     - heat_cycle.h
+    - window_mode.h
     - room_control.h
     - temperature_log.h
     - history_flash.h
@@ -174,7 +175,7 @@ sensor:
             const auto now = millis();
             thermostat::room.sample(x, now);
             if (id(room_goal)) {
-              thermostat::regulator.observe(thermostat::room.calibrated_tenths(id(room_reference), now), now);
+              thermostat::regulator.observe(thermostat::room.desk_tenths(id(room_reference), now), now);
             }
 
 stepper:
@@ -201,7 +202,7 @@ interval:
           if (id(room_goal) && id(motor).current_position != id(motor).target_position &&
               !(id(room_history)[0] == 1 && id(motor).current_position > id(motor).target_position &&
                 thermostat::regulator.heat.returning(drive.start_position(),drive.position(id(motor).target_position))) &&
-              !thermostat::regulator.valid(thermostat::room.calibrated_tenths(id(room_reference), millis()))) {
+              !thermostat::regulator.valid(thermostat::room.desk_tenths(id(room_reference), millis()))) {
             thermostat::regulator.heat.interrupt();
             thermostat::regulator.pause("probe");
             id(motor).set_target(id(motor).current_position);
@@ -263,7 +264,8 @@ interval:
           if (!aligned || id(hold_active)) return control.pause("rack");
           if (std::string_view(thermostat::rack.status()) == "write failed") return control.pause("storage");
           const auto ms = millis();
-          const bool probe_ok = control.valid(thermostat::room.calibrated_tenths(id(room_reference), ms));
+          const bool probe_ok = control.valid(thermostat::room.desk_tenths(id(room_reference), ms));
+          control.window_mode.update(goal, heat && probe_ok && clock_ok && now.is_valid(), now.timestamp, now.is_dst);
           if (!probe_ok && !heat) return control.pause("probe");
           if (!idle || thermostat::rack.pending()) return;
           const auto &drive = thermostat::rack.drive();
@@ -290,9 +292,9 @@ interval:
           const bool idle = !id(hold_active) && !thermostat::rack.pending() &&
                             id(motor).current_position == id(motor).target_position;
           thermostat::history_server.record(thermostat::reading_at(
-              now.timestamp, thermostat::room.calibrated_tenths(id(room_reference), millis()),
-              id(room_goal), id(room_history), scheduled, drive.position(id(motor).current_position), drive.span(),
-              &id(heat_profile), thermostat::regulator.heat.interval(millis())), idle, millis());
+              now.timestamp, thermostat::room.desk_tenths(id(room_reference), millis()),
+              thermostat::regulator.window_mode.effective(id(room_goal)), id(room_history), scheduled, drive.position(id(motor).current_position), drive.span(),
+              &id(heat_profile), thermostat::regulator.heat.interval(millis())), idle);
 
 text:
   - platform: template
@@ -379,6 +381,32 @@ text:
           if (previous != id(room_history)[0]) control.heat.restart(millis());
 
   - platform: template
+    name: WindowCommand
+    mode: text
+    max_length: 20
+    set_action:
+      - lambda: |-
+          auto &control = thermostat::regulator;
+          if (x == "off") {
+            control.window_mode.stop();
+            return;
+          }
+          const auto status = std::string_view(control.heat.status());
+          if (id(room_history)[0] != 1 || id(heat_profile)[2] != 0 ||
+              (status != "heat_hold" && status != "heat_coast") ||
+              id(calibration_stage) != 2 || id(travel_span) <= 0 || id(hold_active) ||
+              id(motor).current_position != id(motor).target_position ||
+              thermostat::rack.pending() || std::string_view(thermostat::rack.status()) == "write failed") return;
+          const auto now = id(local_clock).now();
+          const auto plan = thermostat::parse_plan(id(daily_settings));
+          const auto ms = millis();
+          // The draft estimate was fitted against the unadjusted wall probe.
+          const auto wall = thermostat::room.calibrated_tenths(id(room_reference), ms);
+          if (!now.is_valid() || !plan || !wall || !control.valid(thermostat::room.desk_tenths(id(room_reference), ms))) return;
+          if (control.window_mode.start(x, id(room_goal), *wall, *plan, now.hour*60+now.minute,
+                                   now.second, now.timestamp, now.is_dst)) control.heat.discard_observation();
+
+  - platform: template
     name: AutoCommand
     mode: text
     max_length: 3
@@ -407,7 +435,7 @@ text:
           if (x != "on" || id(calibration_stage) != 2 || id(travel_span) <= 0 ||
               id(hold_active) || id(motor).current_position != id(motor).target_position ||
               thermostat::rack.pending() || std::string_view(thermostat::rack.status()) == "write failed" ||
-              !control.valid(thermostat::room.calibrated_tenths(id(room_reference), millis()))) return;
+              !control.valid(thermostat::room.desk_tenths(id(room_reference), millis()))) return;
           const auto plan = thermostat::parse_plan(id(daily_settings));
           const auto now = id(local_clock).now();
           if (!plan || (plan->enabled && !now.is_valid())) return;
@@ -418,6 +446,13 @@ text:
                                                : thermostat::rack.drive().dial(id(motor).current_position));
 
 text_sensor:
+  - platform: template
+    name: WindowMode
+    update_interval: 1s
+    lambda: |-
+      const auto ms = millis();
+      return {thermostat::regulator.window_mode.report(thermostat::room.calibrated_tenths(id(room_reference), ms))};
+
   # 56 F, 65 F, 76 F, and the current interpolated gap (-1 while teaching).
   - platform: template
     name: BacklashCurve
@@ -433,13 +468,13 @@ text_sensor:
     name: HeatDiagnostics
     update_interval: 1s
     lambda: |-
-      return {thermostat::regulator.diagnostics(millis(), id(room_goal), id(heat_profile), id(heat_rates), &id(heat_response))};
+      return {thermostat::regulator.diagnostics(millis(), thermostat::regulator.window_mode.effective(id(room_goal)), id(heat_rates), &id(heat_response))};
 
   - platform: template
     name: HeatCycle
     update_interval: 500ms
     lambda: |-
-      return {thermostat::regulator.heat.report(id(heat_profile), id(heat_dials), id(room_history)[0] == 1 ? id(room_goal) : 0)};
+      return {thermostat::regulator.heat.report(id(heat_profile), id(heat_dials), id(room_history)[0] == 1 ? thermostat::regulator.window_mode.effective(id(room_goal)) : 0)};
 
   - platform: template
     name: HistoryStorage

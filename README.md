@@ -11,7 +11,13 @@ An ESP32 drives a printed rack and pinion to move the temperature lever on a mec
 3. The [optical retrofit guide](Retrofit/START-HERE.md) covers optional mechanical parts. The firmware counts motor steps and does **not** read optical switches or home the rack. Supervise calibration and check for slipping.
 4. Follow the [ESPHome setup guide](firmware/thermostat-retrofit-setup.md) for wiring, local secrets, flashing, and calibration. Keep the controls on a trusted network. Anyone with network access can move the dial.
 
-Auto Heat uses a room probe and learns how far the temperature rises after a heat request ends. It cannot sense whether the heater actually switched. Startup takes at least 30 seconds. Heat requests start at least 15 minutes apart and at least five minutes after release during uninterrupted operation.
+Auto Heat uses a 15-second window. At a 72°F target it ends a request at 72.5°F and can restart at 71.5°F or below when the room is level or cooling. The controller records the rise after each completed observation for display only. It cannot sense whether the heater actually switched. Startup takes at least 30 seconds. Once the rack is idle, the controller can request heat again as soon as its temperature and trend checks pass. A new request interrupts the five-minute learning period.
+
+### Settings to check before flashing
+
+The room display and normal Auto control subtract 1.2°F from the calibrated wall reading to estimate desk temperature. Check the [probe adjustment](firmware/room_probe.h) against a thermometer where you sit.
+
+[Window Open](firmware/thermostat-retrofit-setup.md#window-open) uses the wall reading and a weather observation to estimate the draft at the desk. When you enable it, the browser contacts weather.gov for station KDCA. For a different location, change the station in [control.js](firmware/control.js) and review the [draft estimate](firmware/window_mode.h). The temporary boost is capped at 2°F.
 
 ## Tuning the mechanism
 

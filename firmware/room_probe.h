@@ -13,6 +13,9 @@ using RoomReference = std::array<uint16_t, 2>;
 
 class RoomProbe {
  public:
+  // Location correction in tenths F. The wall match stays in its original units.
+  static constexpr int desk_offset_tenths = -12;
+
   void sample(float volts, uint32_t now) {
     last_sample_ = now;
     const int mv = volts >= 0 && volts <= 3.6f ? std::lround(volts * 1000) : -1;
@@ -36,7 +39,13 @@ class RoomProbe {
     return temperature(mv, ref);
   }
 
-  // Status, mV, room temperature in tenths F (blank on fault), reference in tenths F.
+  std::optional<int> desk_tenths(const RoomReference &ref, uint32_t now) const {
+    auto wall = calibrated_tenths(ref, now);
+    if (wall) *wall += desk_offset_tenths;
+    return wall;
+  }
+
+  // Status, mV, adjusted room temperature (blank on fault), original reference.
   std::string report(const RoomReference &ref, uint32_t now) const {
     const int mv = read_mv(now);
     const char *status = matched(ref) ? "matched" : "estimate";
@@ -44,7 +53,8 @@ class RoomProbe {
     if (mv < 0) status = "unavailable";
     else if (mv < min_mv) status = "low";
     else if (mv > max_mv) status = "high";
-    else if (auto value = temperature(mv, ref)) temp = std::to_string(*value);
+    else if (auto value = matched(ref) ? desk_tenths(ref, now) : temperature(mv, ref))
+      temp = std::to_string(*value);
     else status = "range";
     return std::string(status) + "," + std::to_string(mv) + "," + temp + "," +
            std::to_string(matched(ref) ? ref[1] : 0);

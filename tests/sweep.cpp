@@ -24,7 +24,9 @@ int main(){
       const int running=first.value_or(pos);
       auto normal=c;
       auto profile=p;
-      assert(normal.decide(profile,map,g,running,2983,55100,g*100,g*100,true,nullptr)==0);
+      const int cutoff=std::min(8000,g*100+50);
+      assert(!normal.decide(profile,map,g,running,2983,54100,cutoff-1,g*100,true,nullptr));
+      assert(normal.decide(profile,map,g,running,2983,55100,cutoff,g*100,true,nullptr)==0);
       auto stop=c.decide(p,map,g,running,2983,30200,0,0,false,"probe");
       assert(stop && *stop==0 && *stop<running && p[2]<0);
       assert(!c.decide(p,map,g,*stop,2983,9900000,fast,fast,true,nullptr));

@@ -53,7 +53,8 @@ using HeatRates = std::array<int16_t, 3>;  // warming, cooling magnitude, observ
 using HeatResponse = std::array<int16_t, 2>;
 struct HeatTrend {
   static constexpr int unknown = -10000;
-  int rate = unknown, average = unknown, slope = unknown;
+  int rate = unknown, slope = unknown;
+  bool warming = false;
   HeatRates *rates = nullptr;
   HeatResponse *response = nullptr;
 
@@ -78,14 +79,6 @@ struct HeatTrend {
     return fast-std::min(25,drop*delay()/60);
   }
 
-  // A faster-than-usual rise may carry more heat beyond release.
-  // Cooling and time to the next start only affect when to call for heat.
-  int lead(int residual, bool rising) const {
-    const bool learned = rates && (*rates)[2]>=3;
-    const int typical = learned ? std::clamp<int>((*rates)[0],0,400) : 0;
-    const int extra = learned && rising ? std::clamp((rate-typical)/4,0,30) : 0;
-    return std::clamp(residual+extra,0,200);
-  }
   void learn(int warm, int cool) const {
     if (!rates || warm <= 0 || warm > 400 || cool < -15 || cool > 200) return;
     auto &r = *rates;
@@ -103,6 +96,9 @@ struct HeatTrend {
 
 class HeatCycle {
  public:
+  HeatCycle() = default;
+  explicit HeatCycle(int desk_offset_tenths) : wall_delta_(-10 * desk_offset_tenths) {}
+
   // Degrees F for the dial, hundredths F for the averaged room measurements.
   // Keep a larger margin at the upper end where this fork has slipped before.
   static constexpr int release_f = low_f, maximum = high_f-2;
@@ -110,11 +106,11 @@ class HeatCycle {
   static HeatDials lookup(const HeatMap &map, int room) {
     return HeatDials::read(map, bucket(room));
   }
-  static int request_f(const HeatMap &map, int goal, int room) {
+  static int request_f(const HeatMap &map, int goal, int room, int wall_delta = 0) {
     if (goal <= 61) return release_f;  // These targets only lower the dial.
     const int deficit = std::clamp((goal*100 - room + 49)/100, 0, 3);
     const int base = std::min(maximum, goal + 5 + deficit);
-    const auto row = lookup(map, room);
+    const auto row = lookup(map, room + wall_delta);
     // A successful retry may raise the next starting request at this room
     // temperature, but a different schedule target still bounds its influence.
     return std::clamp<int>(row.call, base, std::min(maximum, base+2));
@@ -123,49 +119,38 @@ class HeatCycle {
     return p[0] >= 0 && p[0] <= 200 && p[1] >= 1 && p[1] <= 99 ? p[1] : 0;
   }
   static int lead10(const HeatProfile &p) { return count(p) ? (p[0]+5)/10 : 0; }
-  static int start_gap(const HeatProfile &p) {
-    // Leave room for the observed rise after the shortest calls.
-    return std::clamp(lead10(p)*5+10,50,100);
+  struct Rise { int tenths, samples; };
+  Rise rise(const HeatProfile &p) const {
+    if (window_open_) return {(window_rise_[0]+5)/10, count(window_rise_)};
+    return {lead10(p),count(p)};
+  }
+  // Historical rise and predicted temperature are for display only.
+  static constexpr int half_band = 50;  // hundredths of a degree F
+  static constexpr int restart_at(int goal) { return goal*100 - half_band; }
+  static constexpr int cutoff(int goal) {
+    return goal <= 61 ? goal*100 : std::min(high_f*100, goal*100 + half_band);
   }
   std::string report(const HeatProfile &p, const HeatMap &map, int goal) const {
-    const int start = goal*100-start_gap(p);
+    const int start = restart_at(goal);
     const int room = latest_ ? std::min(latest_, start) : start;
-    const int on = requesting_ ? dial_ : request_f(map, goal, room);
+    const int on = requesting_ ? dial_ : request_f(map, goal, room, wall_delta_);
     return std::to_string(in_range(goal) ? on : 0) + "," +
            std::to_string(in_range(goal) ? release_f : 0) + "," +
-           std::to_string(lead10(p)) + "," + std::to_string(count(p));
+           std::to_string(rise(p).tenths) + "," + std::to_string(rise(p).samples);
   }
 
-  static constexpr uint32_t spacing = 900000, recovery = 300000, startup = 30000;
-  // Restore timers only. A historical request must never start a new one.
-  void restore_wait(uint32_t now, uint32_t start_age, uint32_t end_age) {
-    if (!lockout_ && start_age < spacing) {
-      started_ = now-start_age;
-      lockout_ = true;
-    }
-    if (!cooldown_ && end_age < recovery) {
-      released_ = now-end_age;
-      cooldown_ = true;
-    }
-  }
+  static constexpr uint32_t startup = 30000;
   uint32_t wait_seconds(uint32_t now) const {
-    auto left = [now](bool active, uint32_t since, uint32_t duration) {
-      return active && now-since < duration ? duration-(now-since) : 0u;
-    };
-    return (std::max({left(lockout_,started_,spacing),left(cooldown_,released_,recovery),
-                      left(arming_,armed_at_,startup)})+999)/1000;
+    const uint32_t elapsed = now - armed_at_;
+    return arming_ && elapsed < startup ? (startup-elapsed+999)/1000 : 0;
   }
-  // At most one request intersects the past five minutes. Store the older
-  // and newer ages in 20-second bins, so short requests survive downsampling.
+  // The historical row has room for the most recent request in 20-second bins.
   uint8_t interval(uint32_t now) const {
-    if (!has_call_ || (!requesting_ && !cooldown_)) return 5;
+    if (!has_call_) return 5;
     const uint32_t end = requesting_ ? 0 : (now-released_)/20000;
     if (end >= 15) return 5;
     const auto start = std::clamp<uint32_t>((now-started_)/20000+1,end+1,15);
     return uint8_t(start*16+end);
-  }
-  int cutoff(int goal, const HeatProfile &p) const {
-    return goal*100 - (requesting_ ? lead_ : lead10(p)*10);
   }
   const char *status() const { return status_; }
   bool returning(int pos, int dest) const { return dest < pos && dest == release_step_; }
@@ -176,11 +161,10 @@ class HeatCycle {
     clean_ = false;
   }
   void restart(uint32_t now) {
-    // Retain request spacing even if Auto is toggled during a cycle.
     has_call_ = false;
     arming_ = startup_samples_ = true;
     armed_at_ = now;
-    requesting_ = clean_ = interrupted_ = false;
+    requesting_ = clean_ = interrupted_ = window_open_ = false;
     release_step_ = -1;
     status_ = "settling";
   }
@@ -201,8 +185,17 @@ class HeatCycle {
   // Only called while idle and with trusted rack coordinates. A missing reading
   // can cancel a request but must never be used to start one.
   std::optional<int> decide(HeatProfile &p, HeatMap &map, int goal, int pos, int span, uint32_t now,
-                            int fast, int mean, bool ready, const char *blocked, HeatTrend trend = {}) {
+                            int fast, int mean, bool ready, const char *blocked, HeatTrend trend = {},
+                            bool window_open = false) {
     release_step_ = -1;
+    // Keep one request marker and one fault path. Only the
+    // rise history is separate. Never learn across a switch in either direction.
+    const bool switched = window_open != window_open_;
+    if (switched) {
+      clean_ = false;
+      window_open_ = window_open;
+      if (window_open) window_rise_ = {window_seed,0,0};
+    }
     if (p[2] < 0) {
       status_ = p[2] == no_response ? "heat_no_response" : "heat_fault";
       return {};
@@ -217,36 +210,32 @@ class HeatCycle {
       return {};
     }
     if (arming_ && now - armed_at_ >= startup) arming_ = false;
-    if (lockout_ && now - started_ >= spacing) lockout_ = false;
-    if (cooldown_ && now - released_ >= recovery) cooldown_ = false;
+    if (!requesting_ && now - released_ >= 5*minute) has_call_ = false;
     if (goal != cycle_goal_) clean_ = false;
     if (ready) latest_ = fast;
-    const int target = goal*100;
+    const int target = cutoff(goal);
     if (requesting_) {
       if (pos != expected_ || !ready)
         return release(p, pos, span, now, fault);
+      if (switched) return release(p, pos, span, now, 0);
       const uint32_t elapsed=now-attempt_;
       if (fast < baseline_+15) response_seconds_=0;
       else if (!response_seconds_) response_seconds_=int(elapsed/1000);
-      const bool rising=elapsed>=15000u && fast>=baseline_+20 && fast>mean;
-      lead_=release_lead(p,trend,target,rising);
-      if (fast >= cutoff(goal,p) || goal <= 61) {
+      if (fast >= target || goal <= 61) {
         warm_rate_ = (fast-baseline_)*60000LL/std::max<uint32_t>(1,now-attempt_);
         clean_ = clean_ && fast - baseline_ >= 20 && now - attempt_ >= 15000u;
         at_release_ = peak_ = fast;
         return release(p, pos, span, now, 0);
       }
-      // Hold each request steady so noise or a changing error can't ratchet
-      // the dial. A target change invalidates evidence and cannot extend time.
       status_ = "heat_request";
-      if (now - started_ >= 30*minute)
-        return release(p, pos, span, now, no_response);
       if (goal != cycle_goal_) {
         // End the old call before starting a different one. Never raise the
         // lever during a release, even for an upward schedule change.
         return release(p, pos, span, now, 0);
       }
-      if (now - attempt_ >= 12*minute && fast - baseline_ < 30) {
+      // A long recovery can level off below cutoff. Keep checking the net
+      // rise against this attempt's baseline, even after an initial response.
+      if (elapsed >= 12*minute && fast - baseline_ < 30) {
         const int next = std::min(maximum, dial_+2);
         if (retried_ || next <= dial_ || now - started_ > 18*minute ||
             position_for(next, span) <= pos)
@@ -272,29 +261,29 @@ class HeatCycle {
         peak_ = std::max(peak_, fast);
         if (now - released_ <= 3*minute) third_minute_ = mean;
         if (now - released_ >= 5*minute) {
-          trend.learn_delay(response_seconds_);
-          trend.learn(warm_rate_, (peak_-mean)/5);
-          learn(p, peak_ - at_release_);
-          learn_dials(map, mean);
+          if (window_open_) {
+            learn(window_rise_, peak_ - at_release_, window_seed);
+          } else {
+            trend.learn_delay(response_seconds_);
+            trend.learn(warm_rate_, (peak_-mean)/5);
+            learn(p, peak_ - at_release_);
+            learn_dials(map, mean);
+          }
           clean_ = false;
-        } else {
-          status_ = "heat_coast";
-          return {};
         }
       }
     }
-    const int on = request_f(map, goal, fast);
+    const int on = request_f(map, goal, fast, wall_delta_);
     const int up = position_for(on, span);
     const int down = position_for(release_f, span);
-    // Require a sustained deficit and a current low reading. A rapid
-    // cooling trend can advance the call by at most a quarter degree.
-    const int average = trend.average==HeatTrend::unknown ? mean : trend.average;
-    const bool cold = up > down && average <= target-30 && mean <= target-25 &&
-                      fast <= mean+10 && trend.forecast(fast,mean) <= target-start_gap(p);
-    if (cold && !lockout_ && !cooldown_) {
+    // Both the temperature and the warming check use the latest 15 readings.
+    const bool cold = up > down && fast <= restart_at(goal) && !trend.warming;
+    // Observing residual heat never delays a new call. Starting one discards
+    // any incomplete observation before recording the new baseline.
+    if (cold) {
       p[2] = release_f;
       response_seconds_ = 0;
-      requesting_ = lockout_ = has_call_ = true;
+      requesting_ = has_call_ = true;
       clean_ = pos < up;
       retried_ = false;
       cycle_goal_ = goal;
@@ -302,18 +291,14 @@ class HeatCycle {
       dial_ = on;
       baseline_ = fast;
       started_ = attempt_ = now;
-      lead_=release_lead(p,trend,target,false);
       status_ = "heat_request";
       if (pos != up) return up;
       return {};
     }
-    status_ = cold ? "heat_lockout" : goal <= 61 ? "heat_range" : "heat_hold";
-    // A goal increase during lockout must not raise the lever until a call.
+    status_ = clean_ ? "heat_coast" : goal <= 61 ? "heat_range" : "heat_hold";
     if (pos > down) {
       has_call_ = false;
       status_ = "heat_release";
-      released_ = now;
-      cooldown_ = true;
       return park(pos, down);
     }
     return {};
@@ -322,35 +307,31 @@ class HeatCycle {
  private:
   static constexpr uint32_t minute = 60000;
   static constexpr int fault = -2, no_response = -1;
-  int release_lead(const HeatProfile &p, const HeatTrend &trend, int target, bool rising) const {
-    // A new call may start closer to target than the expected residual rise.
-    // Require a measurable response, but always release at the room target.
-    return std::min(std::max(0,target-baseline_-20),
-                    trend.lead(lead10(p)*10,rising));
-  }
   void learn_dials(HeatMap &map, int mean) const {
     // Only the final successful attempt gets credit. No data is committed
     // until we have a complete uninterrupted observation after release.
-    if (in_range(bucket(baseline_))) {
-      auto row = lookup(map, baseline_);
+    const int start_wall = baseline_ + wall_delta_;
+    const int end_wall = at_release_ + wall_delta_;
+    if (in_range(bucket(start_wall))) {
+      auto row = lookup(map, start_wall);
       row.call = dial_;
       row.calls = std::min(row.calls+1, 99);
-      row.write(map, bucket(baseline_));
+      row.write(map, bucket(start_wall));
     }
-    if (!in_range(bucket(at_release_))) return;
-    auto row = lookup(map, at_release_);
+    if (!in_range(bucket(end_wall))) return;
+    auto row = lookup(map, end_wall);
     // Keep the old fifth byte for compatibility with stored observations.
     if (mean <= third_minute_+10 &&
         (mean <= cycle_goal_*100+50 || peak_-mean >= 15)) {
       row.release = release_f;
       row.releases = std::min(row.releases+1, 99);
     }
-    row.write(map, bucket(at_release_));
+    row.write(map, bucket(end_wall));
   }
-  static void learn(HeatProfile &p, int residual) {
+  static void learn(HeatProfile &p, int residual, int seed = 0) {
     // Smooth real post-release rise. Limit any single update to 0.3 F.
     const int n = count(p), weight = std::min(n, 3);
-    const int old = n ? p[0] : 0;
+    const int old = n ? p[0] : seed;
     const int next = (weight*old + std::clamp(residual, 0, 200) + weight/2) / (weight+1);
     p[0] = std::clamp(next, old-30, old+30);
     p[1] = std::min(n+1, 99);
@@ -362,7 +343,6 @@ class HeatCycle {
   }
   std::optional<int> release(HeatProfile &p, int pos, int span, uint32_t now, int reason) {
     requesting_ = interrupted_ = false;
-    cooldown_ = true;
     released_ = now;
     p[2] = reason;
     status_ = reason == no_response ? "heat_no_response" : reason ? "heat_fault" : "heat_release";
@@ -370,15 +350,22 @@ class HeatCycle {
     if (reason || pos <= expected_) clean_ = false;
     return park(pos, expected_);
   }
+  // The first open-window trace rose about half a degree on the filtered
+  // probe after release. This starting estimate counts as zero observations.
+  static constexpr int window_seed = 50;
+  HeatProfile window_rise_{window_seed,0,0};
+  bool window_open_ = false;
+  // Dial history is indexed by the original wall reading, in hundredths F.
+  int wall_delta_ = 0;
   bool has_call_ = false;
-  int lead_ = 0, warm_rate_ = 0, response_seconds_ = 0;
+  int warm_rate_ = 0, response_seconds_ = 0;
   int latest_ = 0, dial_ = 0, third_minute_ = 0;
   bool retried_ = false;
   uint32_t attempt_ = 0, started_ = 0, released_ = 0, armed_at_ = 0;
   int cycle_goal_ = 0, expected_ = 0, release_step_ = -1;
   int baseline_ = 0, at_release_ = 0, peak_ = 0;
   bool requesting_ = false, clean_ = false, interrupted_ = false;
-  bool cooldown_ = false, lockout_ = false, arming_ = true, startup_samples_ = false;
+  bool arming_ = true, startup_samples_ = false;
   const char *status_ = "settling";
 };
 

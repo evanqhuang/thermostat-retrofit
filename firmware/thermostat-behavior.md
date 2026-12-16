@@ -16,11 +16,19 @@ As a room cools, the heat starts at one temperature. As it warms, the heat stops
 
 ## How Auto responds
 
+The room reading includes a fixed −1.2°F desk adjustment. Auto uses this estimate for the target comparison. At a 68°F target the adjusted reading reaches 68°F when the wall probe reads 69.2°F. Existing learning remains in place. The original wall temperature still selects the learned dial settings and supplies the Window Open draft model. The actual desk temperature can vary as air moves through the room.
+
 With a 70°F room target, Auto Heat watches the recent averages and estimates where the temperature will be when the room starts warming. For example, at 69°F the starting dial setting is typically 76°F. Previous successful requests can raise that setting up to 78°F. Auto returns the dial to the calibrated 56°F mark to release heat, including at the 65°F overnight target.
 
-The room can keep warming after the dial drops. Auto learns that rise over the next five minutes and tracks how long it takes for the room to warm after a request. The expected rise after release sets the cutoff. Faster warming can bring it forward. Cooling influences when the next request begins. It allows at least 15 minutes between starts and five minutes after release. A room that loses heat quickly can still dip below target during this wait.
+The room can keep warming after the dial drops. Auto learns that rise over the next five minutes and tracks how long it takes for the room to warm after a request. At a 72°F target, Auto ends the request at a filtered room reading of 72.5°F. It can restart at 71.5°F or below when the latest 15 seconds of readings show a level or cooling room. The measured rise and the forecast are for reference only. Auto can request heat again as soon as the rack is idle and the readings meet the heating criteria. An early restart discards the unfinished observation.
+
+Auto can hold a heat request beyond 30 minutes. Starting 12 minutes into each attempt, it checks for a net gain of at least 0.3°F from the start of that attempt. A rise from 67.9°F to 71°F qualifies even if the room then stays at 71°F. A request can stay active as long as the gain holds and the room remains below cutoff, subject to target changes and fault checks.
 
 Check **Mode & learning** for the estimated temperature at heat onset while waiting, and the room cutoff during a request. Changing the target during a cycle discards that observation. Cool retains the previous gradual corrections.
+
+Window Open estimates the temperature near the desk. The initial model subtracts 117/243 of the positive indoor–outdoor difference from the wall reading. This one-point estimate uses 59°F at the chair, 70.7°F at the wall and 46.4°F at the weather station. The controller rounds twice the estimated desk deficit divided by 11.7°F to a whole-degree boost and limits it to 2°F. The switch stays on until you turn it off or the schedule changes. The controller uses the weather sampled when you turn it on and updates the desk estimate as the wall temperature changes.
+
+Window Open starts each session with a 0.5°F estimate for warming after release. That is approximately the rise on the filtered wall probe during the first draft test. It learns from complete cycles in that session and leaves normal heat learning intact. Switching modes discards an unfinished observation. The countdown only applies while collecting startup readings.
 
 Use the 7d view to compare the peaks and troughs during similar scheduled periods. Check that a downward step is followed by a leveling room temperature, especially if the mechanism has slipped before. Heat can stop asking for warmth but cannot actively cool the room.
 

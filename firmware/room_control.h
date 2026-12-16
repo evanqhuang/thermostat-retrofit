@@ -1,6 +1,8 @@
 #pragma once
 
 #include "heat_cycle.h"
+#include "room_probe.h"
+#include "window_mode.h"
 #include <array>
 #include <string>
 
@@ -156,8 +158,12 @@ inline int period_key(const Plan &plan, int year, int day_of_year, int minute) {
 
 class RoomControl {
  public:
+  RoomControl() = default;
+  explicit RoomControl(int desk_offset_tenths) : heat(desk_offset_tenths) {}
+
   RoomLearning learning;
   HeatCycle heat;
+  WindowMode window_mode;
 
   std::string report(int goal) const {
     if (!goal) return "off,0,off";
@@ -172,9 +178,10 @@ class RoomControl {
     pause("settling");
   }
 
-  void plan_changed() { sync_needed_ = true; }
+  void plan_changed() { window_mode.stop(); sync_needed_ = true; }
 
   void set_goal(int &goal, int target, bool heat_active = false) {
+    window_mode.stop();
     // Keep the current room window available for an immediate release.
     const bool keep_samples = heat_active && goal && target;
     if (keep_samples && goal != target) heat.discard_observation();
@@ -197,6 +204,7 @@ class RoomControl {
   }
 
   void pause(const char *reason) {
+    window_mode.stop();
     status_ = reason;
     used_ = cursor_ = total_ = 0;
     trend_ = {};
@@ -233,14 +241,19 @@ class RoomControl {
     out.rates = rates;
     out.response = response;
     if (!available_ || now-last_sample_ > 2500u) return out;
-    int sum=0, first=0;
-    for (int i=1;i<=available_;++i) {
-      sum+=ago(i);
-      if (i>window-60) first+=ago(i);
+    // Compare the first and last five samples of the same 15-second
+    // window as fast_mean(). Allow 0.1 F of variation in a level room.
+    if (available_ >= 15) {
+      int gain = 0;
+      for (int i=1; i<=5; ++i) gain += ago(i)-ago(i+10);
+      out.warming = gain > 5;
     }
-    out.average=(sum*10+available_/2)/available_;
-    // Minute sums are in tenths. Their centers are two minutes apart.
-    if (available_==window) out.slope=(total_-first)/12;
+    // The long trend is for the displayed forecast only.
+    if (available_==window) {
+      int first=0;
+      for (int i=window-59; i<=window; ++i) first+=ago(i);
+      out.slope=(total_-first)/12;
+    }
     if (used_ < 60) return out;
     // Compare two 30-second means. Require both recent halves to agree
     // with the direction before using the slope for actuation.
@@ -249,13 +262,13 @@ class RoomControl {
     out.rate = (2*recent-total_)*2/3;
     return out;
   }
-  std::string diagnostics(uint32_t now, int goal, const HeatProfile &p, HeatRates &rates,
+  std::string diagnostics(uint32_t now, int goal, HeatRates &rates,
                           HeatResponse *response=nullptr) {
     const auto t = trend(now,&rates,response ? response : &local_response_);
     const int predicted = used_>=30 && now-last_sample_<=2500u
         ? t.forecast(fast_mean(),minute_mean()) : HeatTrend::unknown;
     return std::to_string(heat.wait_seconds(now))+","+std::to_string(t.rate)+","+
-      std::to_string(heat.cutoff(goal,p))+","+std::to_string(rates[0])+","+
+      std::to_string(heat.cutoff(goal))+","+std::to_string(rates[0])+","+
       std::to_string(rates[1])+","+std::to_string(rates[2])+","+
       std::to_string(t.delay())+","+std::to_string(predicted)+","+std::to_string(t.observations());
   }
@@ -272,8 +285,10 @@ class RoomControl {
     const auto signal = trend(now,rates,response ? response : &local_response_);
     const int fast = ready ? fast_mean() : 0;
     const int mean = ready ? minute_mean() : 0;
-    const auto next = heat.decide(profile, map, goal, pos, span, now,
-                                  fast, mean, ready, blocked, signal);
+    if (blocked || profile[2]<0) window_mode.stop();
+    const auto next = heat.decide(profile, map, window_mode.effective(goal), pos, span, now,
+                                  fast, mean, ready, blocked, signal, window_mode.active());
+    if (profile[2]<0) window_mode.stop();
     status_ = heat.status();
     if (next) rest(now);
     return next;
@@ -379,6 +394,6 @@ class RoomControl {
   bool sync_needed_ = true, resting_ = false;
 };
 
-inline RoomControl regulator;
+inline RoomControl regulator{RoomProbe::desk_offset_tenths};
 
 }  // namespace thermostat

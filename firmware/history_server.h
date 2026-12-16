@@ -10,13 +10,12 @@ class HistoryServer final : public AsyncWebHandler {
  public:
   HistoryFlash flash;
 
-  void record(const Reading &row, bool idle, uint32_t now) {
+  void record(const Reading &row, bool idle) {
     {
       esphome::LockGuard lock(mutex_);
       if (!started_) {
         if (!idle) return;
         flash.restore(log_, row.stamp);
-        log_.restore_heat_wait(regulator.heat,row.stamp,now);
         started_ = true;
       }
       log_.record(row);
