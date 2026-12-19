@@ -10,7 +10,9 @@ Open [the thermostat controls](http://thermostat.local/) and expand **Room senso
 
 To improve the estimate, put a known thermometer beside the probe and let both readings settle. Enter the thermometer reading in °F and tap **Match reading**. Allow five seconds for storage before disconnecting power. The ESP32 stores the reference and probe voltage separately from the rack calibration. This corrects the reading near the reference temperature. Accuracy farther away still depends on the sensor curve and pull-up. Choose **Clear room reference** if you replace the sensor.
 
-After matching, the firmware subtracts 1.2°F from the calibrated wall reading to estimate the temperature at the desk. A wall reading of 70.7°F gives a room reading of 69.5°F. Auto, the room display and new chart samples use that adjusted value. Previous chart samples stay unchanged. The saved voltage and temperature reference, heating rates, delay and rise after cutoff stay intact. Learned dial settings remain indexed by the wall reading, as does the separate Window Open draft estimate. Only match a thermometer placed next to the wall probe. Changing the match resets learning.
+After matching, Auto, the room display and new history samples use the desk estimate. The controller adds 2.4°F to the matched wall temperature to establish the closed-window desk baseline. **Window Open** applies an offset to that baseline. The offset is 0°F when closed and −3.6°F when open. A 73.6°F wall reading gives 76.0°F closed or 72.4°F open. These offsets are estimates from this installation. The controller has no window sensor. Use the switch to match the window position.
+
+The switch can create a 3.6°F step on the graph. The trend calculation uses the underlying wall readings, so the step does not count as warming or cooling. Switching preserves the probe match, past readings and saved learning. Only match a thermometer placed next to the wall probe. Changing the match resets learning.
 
 **Check D32** indicates a voltage near either end of the input range. Expand the row to see the voltage, then check the wiring with power removed. **Match probe** means the voltage is measurable but the calculated temperature is outside the expected range. Manual dial controls and the original dial schedule remain independent of the probe when Auto is off.
 
@@ -19,8 +21,20 @@ After matching, the firmware subtracts 1.2°F from the calibrated wall reading t
 Open [the phone controls](http://thermostat.local/). Auto starts off on first installation. Check that the pointer is engaged and the thermometer match is current before you enable it. A single match near 70°F leaves more uncertainty at 56°F. A loose fork, a bad probe location or a wrong heat/cool selection can all produce misleading feedback.
 
 - **Off** lets you set the dial directly. The schedule also sets the dial directly. **Stop Auto** or switching Auto off stops automatic movement and leaves the dial in place. Disable the schedule separately to prevent future scheduled moves.
-- **On** uses the current scheduled temperature as a room target. If the schedule is off, it starts from the current dial setting. Move the **Target** slider and tap **Set target** to override it until the next event. With scheduling disabled, the override remains until changed. Enable or edit the schedule to load the active period's target. Turning on Auto alone does not trigger a large move.
+- **On** uses the current scheduled temperature as a room target. If the schedule is off, it starts from the current dial setting. Move the slider to preview a **New target**. The active target stays in effect until you tap **Apply** and the controller confirms the change. Tap **Cancel** to discard the edit. An override lasts until the next scheduled event. With scheduling disabled, the override remains until changed. Enable or edit the schedule to load the active period's target. Turning on Auto alone does not trigger a large move.
 - Below the graph, open **Mode & learning** and set **Selector** to match the wall switch. Before changing that selector, turn Auto off, check the lever, change both settings, and then re-enable Auto. An outstanding heat request or fault blocks mode changes. None keeps bidirectional corrections without learning.
+
+### Time to target
+
+**Time to target** stays visible in Auto, including while you move the slider. It refers to the active target and estimates how long the room will take to reach it. When the room is within 0.5°F, the page shows **At target** unless the controller is still adjusting toward it. A heat request may continue past the target to the usual cutoff. During a pause, a stall or a loss of readings, the page shows a status in place of minutes.
+
+During the first two minutes of a heat request with the window closed, **Past heat cycles** uses the typical rise from at least three prior observations. Once enough readings arrive, the page compares the recent pace with up to ten minutes of room movement and uses the slower rate. Cool mode uses its own recent readings.
+
+**Less than a minute** means the estimated time remaining is under 60 seconds. The display smooths changes over several seconds. A small, brief reversal in the live reading can keep the previous estimate visible for up to 30 seconds. A change of target, mode or window offset clears that estimate. If a scheduled change is likely to happen first, the page shows that time instead.
+
+In Heat mode the room cools on its own. **Waiting for steady cooling** appears until at least five consecutive minute readings show cooling in both halves of the period. To show a **Passive cooling** estimate, the drop between the first and last pairs of readings must average at least 0.4°F and cover at least a quarter of the remaining gap to the target. A flat or reversing trend stops the forecast.
+
+The estimate uses readings the page already receives. It has no effect on the rack, cycle timing, schedule or learned settings.
 
 ### Heat
 
@@ -36,20 +50,24 @@ For a **70°F target**, the first request depends on how cold the room is. These
 | 67°F or lower | 78°F | 56°F |
 
 - **Start.** Auto Heat collects 30 seconds of fresh readings after reboot or activation. It then checks the most recent 15 one-second readings. The filtered temperature must be at least 0.5°F below the active target. To avoid starting while the room warms, the average of the last five readings must be no more than 0.1°F higher than the first five. At 72°F, the restart threshold is 71.5°F.
-- **Request.** The starting dial is the target plus 5°F plus the shortfall rounded to the nearest degree (ties round down, maximum 3°F). A successful setting for this room temperature can raise that by up to 2°F. The upper limit is 78°F. Starting 12 minutes into each attempt, Auto keeps checking whether the filtered reading is at least 0.3°F above that attempt’s starting temperature. If the gain falls short, Auto can try up to 2°F higher once, within the first 18 minutes of the request. The retry has its own starting temperature and 12-minute response check.
-- **Long requests.** There is no fixed time limit. A room that warms enough to pass the response check and then levels off below the cutoff can keep the dial raised until the target changes, the cutoff is reached, the measured gain falls short or another stop condition applies.
-- **Release.** The cutoff is 0.5°F above the active target up to a maximum of 80°F. For a 72°F target, it is 72.5°F. Once the filtered 15-second reading reaches it, Auto Heat returns to the **56°F calibration mark** (motor position zero). It never drives below that mark. This ends the request. The controller has no sensor to confirm equipment shutoff. Historical dial settings remain visible but cannot override the release position. At targets of 61°F and below, Auto only backs off and reports the dial limit. Changing the target during a request ends it and discards that observation.
+- **Request.** The starting dial is the target plus 5°F plus the shortfall rounded to the nearest degree (ties round down, maximum 3°F). A successful setting for this room temperature can raise that by up to 2°F. The maximum is the calibrated 80°F mark. With a 74°F target and a 71°F room estimate, the dial goes to 80°F.
+- **Long requests.** A flat or falling room temperature does not raise the dial again or pause Auto. If the room never reaches cutoff, the heat request can remain active until a target or mode change, a manual stop or a fault.
+- **Release.** The cutoff is 0.5°F above the active target up to a maximum of 80°F. For a 72°F target, it is 72.5°F. Once the filtered 15-second reading reaches it, Auto Heat returns to the **56°F calibration mark** (motor position zero). It never drives below that mark. This ends the request. The controller has no sensor to confirm equipment shutoff. Historical dial settings remain visible but cannot override the release position. At targets of 61°F and below, Auto only backs off and reports the dial limit. A target change discards the current learning observation. With Window Open active, manual edits keep the request running if the new cutoff still calls for heat.
 - **Restart.** There is no fixed wait between requests. Once the rack is idle, the same 15-second check applies. A new request ends an incomplete learning period. The equipment can cycle independently.
 
 #### Window Open
 
-Turn on **Auto → Window Open** when you are at the desk with the window open. Start with Auto Heat idle, the probe matched and a base target from 62°F to 71°F. Switch it off when you close the window. The controller also switches it off at the next schedule change. With scheduling disabled, it stays on until you turn it off. The page can be closed. A target change, schedule edit, restart, loss of clock or invalid probe cancels the mode. The base target and schedule stay saved.
+Use **Auto → Window Open** while Auto Heat is on and the probe is matched. You can switch it on during a heat request once the dial stops moving. Tap the info button beside the switch to see the offset and, when active, the remaining time. The switch works across the normal 56–80°F Auto target range. It changes the window offset from 0°F to −3.6°F and leaves your selected target unchanged. Everything runs locally. Auto, the room display and the graph use the corrected reading.
 
-When you switch it on, the page checks [the latest KDCA observation](https://api.weather.gov/stations/KDCA/observations/latest). Missing, future or stale readings over an hour old prevent activation. The controller estimates the desk temperature from the current wall reading and that outdoor sample. With the wall at 70.7°F and Reagan National at 46.4°F, the estimate is 59°F. It assumes the same draft as at calibration. The estimate becomes less reliable if weather or airflow changes. There is no desk sensor.
+Opening the window in the app lowers the estimate by 3.6°F at the same wall temperature and can trigger a heat request. The usual dial limits still apply. Targets from 56°F to 61°F only lower the dial. At 72°F, Auto can request heat at 71.5°F and releases it at 72.5°F.
 
-The controller chooses a boost of up to 2°F at activation, with a 72°F ceiling on the effective wall target. A small deficit may produce no boost. The active target appears in Window Open and on the chart. The room itself can warm above that target.
+Switch **Window Open** off when you close the window, even during a heat request. Manual target edits keep the switch on and preserve its original expiration time. It turns off at the next scheduled event, including an event with the same target. Editing the schedule, leaving Auto Heat, restarting or losing the clock or probe also clears it. Closing the page leaves it unchanged.
 
-Each session starts with an expected 0.5°F rise after the heat request ends. This estimate is for display only. A 72°F boosted target uses a 72.5°F cutoff. After five minutes of uninterrupted observation, the controller learns the rise for this session only. Each update can change the estimate by at most 0.3°F. It preserves the normal rise, rates, response delay and dial history. Window Open uses the same 56°F release position and temperature-based restart criteria as ordinary Auto Heat.
+Switching immediately refreshes the room estimate. Auto Heat checks the corrected temperature against the usual cutoff. If the room still needs heat, the request continues. A manual target increase can raise the dial directly. The controller uses the wall temperature to measure physical warming and discards the interrupted learning observation.
+
+**Time to target** recalculates for the corrected reading. For up to three minutes after a switch, **Current pace** uses the wall probe’s one-minute warming rate while new history accumulates. If the trend is too weak, the dashboard shows **Estimating** until there is enough evidence.
+
+Each session starts with an expected 0.5°F rise after the heat request ends. This estimate is for display only. After five minutes of uninterrupted observation, the controller learns the rise for this session only. Each update can change the estimate by at most 0.3°F. It preserves the normal rise, rates, response delay and dial history. Window Open uses the same 56°F release position and temperature-based restart criteria as ordinary Auto Heat.
 
 #### What Auto learns
 
@@ -57,13 +75,13 @@ Expand **Mode & learning** on the [phone controls](http://thermostat.local/). **
 
 **Room cutoff** shows the filtered temperature threshold for ending heat during a request. Neither the estimated temperature at heat onset nor the rise after cutoff changes when heat starts or stops. **Rise after cutoff** estimates the residual warmth from the highest filtered reading during the five minutes after release. This estimate can change by at most 0.3°F per cycle, up to 2°F total. It is shared across heating targets.
 
-**Learned dial settings** groups results by room temperature rounded to the nearest degree. The Heat column credits the final attempt that was followed by warming. Back off uses the room temperature at release. A setting is credited when the room levels off near target or cools from its peak. Counts are per column and room temperature, with the latest successful dial setting shown.
+**Learned dial settings** groups results by room temperature rounded to the nearest degree. The Heat column records the dial setting used during a successful request. Back off uses the room temperature at release. A setting is credited when the room levels off near target or cools from its peak. Counts are per column and room temperature, with the latest successful dial setting shown.
 
 Learning requires a commanded move up, at least 15 seconds at the final setting, 0.2°F of warming, a move down and five uninterrupted minutes with valid readings, unchanged target and expected step count. Counts stop at 99 and learning continues. Settings survive a clean restart. Changing the probe match, restarting calibration or **Reset all learning** clears these records including response delay and rise after cutoff. History remains available.
 
 #### If Auto pauses
 
-If the measured rise falls short and no retry is available, Auto lowers the dial to the 56°F calibration mark and pauses. Probe or clock loss during a request and interrupted calls found on reboot also cause a downward return and pause when rack alignment and storage allow it. Check the lever, selector, probe and actual heating response before switching Auto off and back on. Turning Auto off, pressing Stop or losing power can leave the lever at its last position.
+An unexpected rack position, lost probe or clock during heating, or an interrupted request found on restart causes a downward return and pause when alignment and storage allow it. Check the lever, selector, probe and actual heating response before switching Auto off and back on. Turning Auto off, pressing Stop or losing power can leave the lever at its last position.
 
 ### Cool and None
 
@@ -73,12 +91,12 @@ Cool learns a separate offset at each target after two recoveries with at least 
 
 ## Temperature history
 
-Scroll to **History** on [thermostat.local](http://thermostat.local/). Choose 6h, 24h, 72h or 7d and tap the graph, drag the slider or use the arrow keys. The timestamp, three readings and learning status all refer to the same sample. Times use Eastern time.
+Scroll to **History** on [thermostat.local](http://thermostat.local/). The graph opens on **1h**. Choose **6h**, **24h**, **72h** or **7d** for a longer view. Tap the graph, drag the slider or use the arrow keys to inspect a reading. The timestamp, room, target, dial and learning status follow the selected sample. Times are Eastern. The live status and rate stay current.
 
 - **Room** shows the matched D32 reading in °F. It stays blank when the probe is unavailable or has no reference.
 - **Target** shows the active room target with Auto on, including any temporary override. With Auto off, **Schedule** shows the planned temperature for that time as a reference. With both off, this line is blank.
-- **Dial** is calculated from the current motor step count between the two taught marks. A slipped fork or missed step cannot be detected here.
-- **Learning first cycle** means Auto has yet to finish a suitable heating cycle and the five-minute observation that follows. After that, the graph shows how many cycles Auto has learned from and the historical rise after cutoff. Earlier Heat and current Cool entries show learned dial offsets for the selected target once two observations are available. The counter refers to the selected sample.
+- Open **Dial & learning** to inspect the motor and learning data. **Dial** is calculated from the current motor step count between the two taught marks. A slipped fork or missed step cannot be detected here.
+- **Learning first cycle** means Auto has yet to finish a suitable heating cycle and the five-minute observation that follows. After that, **Dial & learning** shows the cycle count and historical rise after cutoff. Earlier Heat and current Cool entries show learned dial offsets for the selected target once two observations are available. The counter refers to the selected sample.
 
 After clock sync, the ESP32 restores up to seven days of saved history and records one sample each minute, even with the phone disconnected. The most recent hour shows one-minute samples and older readings appear at five-minute intervals. Power outages leave gaps. The chart refreshes once per minute while visible. Each browser also caches up to seven days of viewed readings for each address. Clearing site data clears that browser’s cache only.
 
@@ -90,7 +108,9 @@ The read-only endpoint [history.csv](http://thermostat.local/history.csv) serves
 
 **Requesting heat** shows the controller’s request. The ESP32 cannot confirm that the wall unit is heating. The page keeps the last timing and temperature rate visible during a refresh. If the timing request fails, the rate clears and the countdown shows **Timing unavailable**. A confirmed heat request or pause stays visible while connected.
 
-Amber shading marks controller requests to about 20 seconds. Actual heater operation is unverified. Seven-field legacy rows have no request evidence. New Heat CSV rows append the older and newer ages in seconds of the most recent request in the preceding five minutes. Two zeros mean no request. If several requests occur between samples, only the most recent one fits in the row. The countdown covers startup sampling only. Temperature and fault checks still apply.
+The solid teal line shows room temperature and the dashed line shows the target or schedule. The temperature axis scales to those readings. Green shading marks the range within 0.5°F of the Auto Heat target. The percentage summarizes time in that range over the selected period, using the same intervals as **Performance**. Gaps in the room data break the line.
+
+The orange strip below the plot shows estimated heat requests in 20-second increments. The hourly rate appears after 15 minutes of tracked Auto Heat. Actual heater operation is unverified. Seven-field legacy rows have no request evidence. New Heat CSV rows append the older and newer ages in seconds of the most recent request in the preceding five minutes. Two zeros mean no request. If several requests occur between samples, only the most recent one fits in the row. The countdown covers startup sampling only. Temperature and fault checks still apply.
 
 Performance uses the selected range. It estimates absolute error and time in band with equal weight at each end of each valid interval, excluding missing samples and target changes. Peak overshoot is the largest positive room error. Request frequency needs 15 minutes of tracked Auto Heat. Counts are observations per room temperature and direction, not probability estimates or counts for a particular dial value.
 

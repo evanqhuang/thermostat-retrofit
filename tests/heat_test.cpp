@@ -15,7 +15,7 @@ struct Loop {
       now+=1000;
       c.observe(tenths,now);
       if(auto step=c.heat_decide(p,map,goal,pos,2400,now)) {
-        assert(*step!=pos && (*step==0 || (*step>=1100 && *step<=2200)));
+        assert(*step!=pos && (*step==0 || (*step>=1100 && *step<=2400)));
         pos=*step;
         ++moves;
       }
@@ -85,12 +85,12 @@ int main(){
   assert(run.pos==0 && run.moves==6);
   run.seconds(800,707);assert(run.p[1]==2 && run.moves==6);
   Loop sustained;
-  sustained.start();sustained.seconds(719,693);assert(sustained.moves==1);
-  sustained.seconds(1,693);assert(sustained.moves==2 && sustained.pos==2200);
-  sustained.seconds(719,693);assert(sustained.moves==2);
-  sustained.seconds(1,693);assert(sustained.moves==3 && sustained.pos==0);
-  assert(heat_map_report(sustained.map)=="v1" && !sustained.p[1]);
-  sustained.seconds(10000,690);assert(sustained.status()=="heat_no_response" && sustained.moves==3);
+  sustained.start();sustained.seconds(7200,693);
+  assert(sustained.moves==1 && sustained.pos==2000 && sustained.status()=="heat_request");
+  sustained.seconds(7200,680);
+  assert(sustained.moves==1 && sustained.p[2]>0 && heat_map_report(sustained.map)=="v1");
+  sustained.seconds(30,705);
+  assert(sustained.moves==2 && sustained.pos==0 && !sustained.p[2]);
   // Morning recovery. A warm-up followed by a plateau below the 75.5 F
   // cutoff must not turn into a latched failure at minute 30.
   Loop morning;
@@ -101,7 +101,7 @@ int main(){
   morning.seconds(120,699);
   morning.seconds(180,707);
   morning.seconds(1500,710);
-  assert(morning.status()=="heat_request" && morning.moves==1 && morning.pos==2200);
+  assert(morning.status()=="heat_request" && morning.moves==1 && morning.pos==2400);
   assert(morning.p[2]==56 && morning.c.heat.interval(morning.now)==0xf0);
   morning.seconds(1800,712);
   assert(morning.moves==1 && morning.status()=="heat_request" && morning.p[1]==18);
@@ -112,14 +112,14 @@ int main(){
   assert(scheduled.c.heat.wait_seconds(scheduled.now)==0);
   scheduled.c.set_goal(scheduled.goal,75,true);
   scheduled.seconds(1,712);
-  assert(scheduled.moves==3 && scheduled.status()=="heat_request" && scheduled.pos==2200);
+  assert(scheduled.moves==3 && scheduled.status()=="heat_request" && scheduled.pos==2400);
   Loop lost_probe=morning;
   lost_probe.now+=3000;
   lost_probe.seconds(1,712);
   assert(lost_probe.status()=="heat_fault" && lost_probe.pos==0 && lost_probe.p[2]<0);
   Loop cooled=morning;
   cooled.seconds(15,680);
-  assert(cooled.status()=="heat_no_response" && cooled.pos==0 && cooled.p[2]<0);
+  assert(cooled.status()=="heat_request" && cooled.pos==2400 && cooled.p[2]>0);
   morning.seconds(12,755);
   assert(morning.moves==1 && morning.status()=="heat_request");
   morning.seconds(1,755);
@@ -181,21 +181,21 @@ int main(){
   assert(legacy.pos==0 && legacy.c.heat.report(legacy.p,legacy.map,70)=="75,56,0,0");
   legacy.seconds(300,700);
   assert(heat_map_report(legacy.map)=="v1;69,76,1,0,0;70,0,0,60,1;71,0,0,56,1");
-  Loop retry;
-  retry.start();
-  retry.seconds(721,693);
-  assert(retry.pos==2200 && retry.status()=="heat_request");
-  retry.seconds(45,698);retry.seconds(15,705);
-  assert(retry.pos==0 && !retry.p[1]);
-  retry.seconds(300,700);
-  assert(heat_map_report(retry.map)=="v1;69,78,1,0,0;71,0,0,56,1");
+  // Learn the actual request and reuse it after restoring the profile and map.
+  Loop learned;
+  learned.start();
+  learned.seconds(3600,693);
+  assert(learned.moves==1 && learned.status()=="heat_request");
+  learned.seconds(30,705);
+  assert(learned.pos==0 && !learned.p[1]);
+  learned.seconds(300,700);
+  assert(heat_map_report(learned.map)=="v1;69,76,1,0,0;71,0,0,56,1");
   Loop boot;
-  boot.map=retry.map;boot.p=retry.p;boot.seconds(30,693);
-  assert(boot.pos==2200);
-  assert(HeatCycle::request_f(boot.map,70,6800)==77);
-  boot.seconds(720,693);
-  assert(boot.status()=="heat_no_response" && boot.moves==2);
-  assert(heat_map_report(boot.map)==heat_map_report(retry.map));
+  boot.map=learned.map;boot.p=learned.p;boot.seconds(30,693);
+  assert(boot.pos==2000 && boot.status()=="heat_request");
+  boot.seconds(7200,693);
+  assert(boot.status()=="heat_request" && boot.moves==1);
+  assert(heat_map_report(boot.map)==heat_map_report(learned.map));
   Loop rising;
   rising.start();rising.seconds(15,693);rising.seconds(30,705);
   rising.seconds(180,706);rising.seconds(120,711);
@@ -209,15 +209,44 @@ int main(){
   changed.start();changed.seconds(719,693);changed.c.set_goal(changed.goal,74,true);
   changed.seconds(1,693);assert(changed.pos==0 && changed.moves==2 && !changed.p[2]);
   changed.seconds(300,693);assert(heat_map_report(changed.map)=="v1");
-  Loop long_retry;
-  long_retry.start();long_retry.seconds(720,693);long_retry.seconds(1800,698);
-  assert(long_retry.moves==2 && long_retry.pos==2200 && long_retry.status()=="heat_request");
-  long_retry.seconds(15,705);
-  assert(long_retry.pos==0 && long_retry.p[2]==0 && long_retry.moves==3);
+  // The highest calibrated dial remains reachable at the upper endpoint.
+  assert(HeatCycle::maximum==80);
+  assert(HeatCycle::request_f({},80,7400)==80);
+  HeatMap top{};
+  HeatDials{80,1,56,1,0}.write(top,80);
+  assert(HeatDials::read(top,80).call==80);
+  Loop upper;
+  upper.goal=80;
+  upper.seconds(30,740);
+  assert(upper.pos==2400 && upper.status()=="heat_request");
+  upper.seconds(3600,740);
+  assert(upper.moves==1);
+  // A level reading can hold the request. A position mismatch must still park
+  // the rack and latch a fault even after a long request at the high mark.
+  Loop displaced=upper;
+  --displaced.pos;
+  displaced.seconds(1,740);
+  assert(displaced.status()=="heat_fault" && displaced.pos==0 && displaced.p[2]==-2);
+  displaced.seconds(900,700);
+  assert(displaced.moves==2 && displaced.status()=="heat_fault");
+  upper.seconds(30,800);
+  assert(upper.pos==0 && !upper.p[2]);
+  HeatProfile old{30,4,-1};
+  HeatCycle::migrate_profile(old,0,2400);
+  assert((old==HeatProfile{30,4,0}));
+  for (int marker : {-2,56}) {
+    HeatProfile kept{30,4,static_cast<int16_t>(marker)};
+    HeatCycle::migrate_profile(kept,0,2400);
+    assert((kept==HeatProfile{30,4,static_cast<int16_t>(marker)}));
+  }
+  old={30,4,-1};HeatCycle::migrate_profile(old,100,2400);
+  assert((old==HeatProfile{30,4,-1}));
+  HeatCycle::migrate_profile(old,0,0);
+  assert((old==HeatProfile{30,4,-1}));
   HeatMap invalid{};
   invalid[69-low_f]={255,255,255,255,255};
   assert(heat_map_report(invalid)=="v1" && HeatCycle::request_f(invalid,70,6900)==76);
-  std::cout<<"Passed bounded retry, bin separation, learned reuse on boot, off correction and invalidation.\n";
+  std::cout<<"Passed long calls, endpoint, learned reuse on boot and invalidation.\n";
   RoomHistory h{1};
   HeatProfile profile{};
   const uint32_t base=1797220800;

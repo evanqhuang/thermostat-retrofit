@@ -158,12 +158,17 @@ inline int period_key(const Plan &plan, int year, int day_of_year, int minute) {
 
 class RoomControl {
  public:
-  RoomControl() = default;
-  explicit RoomControl(int desk_offset_tenths) : heat(desk_offset_tenths) {}
+  explicit RoomControl(DeskOffsets offsets = {}) : offsets_(offsets) {}
 
   RoomLearning learning;
   HeatCycle heat;
   WindowMode window_mode;
+
+  // The filters and learned dial map use wall units, so apply the combined
+  // desk correction once at the boundary between wall and desk readings.
+  int offset_tenths() const {
+    return offsets_.from_wall(window_mode.active());
+  }
 
   std::string report(int goal) const {
     if (!goal) return "off,0,off";
@@ -181,18 +186,25 @@ class RoomControl {
   void plan_changed() { window_mode.stop(); sync_needed_ = true; }
 
   void set_goal(int &goal, int target, bool heat_active = false) {
-    window_mode.stop();
-    // Keep the current room window available for an immediate release.
+    // Keep the probe samples available for an immediate cutoff check.
     const bool keep_samples = heat_active && goal && target;
-    if (keep_samples && goal != target) heat.discard_observation();
+    if (keep_samples && goal != target) {
+      heat.discard_observation();
+      window_mode.retarget(target);
+    }
     goal = target;
     sync_needed_ = false;
     if (!keep_samples) pause("settling");
   }
 
+  void set_scheduled_goal(int &goal, int target, bool heat_active) {
+    window_mode.stop();
+    set_goal(goal, target, heat_active);
+  }
+
   void sync(int &goal, const Plan &plan, int minute, int period, int &saved_period, bool heat_active = false) {
     if (!sync_needed_) return;
-    if (plan.enabled && saved_period != period) set_goal(goal, active_target(plan, minute), heat_active);
+    if (plan.enabled && saved_period != period) set_scheduled_goal(goal, active_target(plan, minute), heat_active);
     saved_period = period;
     sync_needed_ = false;
   }
@@ -217,13 +229,19 @@ class RoomControl {
     return reading && *reading >= 350 && *reading <= 1100;
   }
 
+  bool valid_wall(std::optional<int> wall) const {
+    return valid(wall) && valid(*wall+offset_tenths());
+  }
+
   // Called by the ADC, once per actual measurement. A stalled ADC cannot
   // fill the rolling window by repeating its last good sample.
+  // Keep the entire buffer in wall units. A switch must not create a trend.
   void observe(std::optional<int> reading, uint32_t now) {
-    if (!valid(reading) || (used_ && now - last_sample_ > 2500u)) {
+    const bool good = valid_wall(reading);
+    if (!good || (used_ && now - last_sample_ > 2500u)) {
       heat.interrupt();
-      pause(valid(reading) ? "settling" : "probe");
-      if (!valid(reading)) return;
+      pause(good ? "settling" : "probe");
+      if (!good) return;
     }
     last_sample_ = now;
     if (!used_) start_ = now;
@@ -283,11 +301,11 @@ class RoomControl {
     }
     const bool ready = heat.samples_ready(used_, now - start_);
     const auto signal = trend(now,rates,response ? response : &local_response_);
+    if (blocked || profile[2]<0) window_mode.stop();
     const int fast = ready ? fast_mean() : 0;
     const int mean = ready ? minute_mean() : 0;
-    if (blocked || profile[2]<0) window_mode.stop();
-    const auto next = heat.decide(profile, map, window_mode.effective(goal), pos, span, now,
-                                  fast, mean, ready, blocked, signal, window_mode.active());
+    const auto next = heat.decide(profile, map, goal, pos, span, now,
+                                  fast, mean, ready, blocked, signal, window_mode.active(), offset_tenths());
     if (profile[2]<0) window_mode.stop();
     status_ = heat.status();
     if (next) rest(now);
@@ -308,7 +326,7 @@ class RoomControl {
       status_ = "settling";
       return {};
     }
-    const int error = goal * per_degree - total_;
+    const int error = goal * per_degree - (total_ + used_*offset_tenths());
     learning.track(history, goal, pos, span, error, now);
     if (std::abs(error) <= quiet) {
       watching_ = 0;
@@ -372,15 +390,16 @@ class RoomControl {
     last_move_ = now;
   }
   int ago(int seconds) const { return samples_[(cursor_+window-seconds)%window]; }
-  int minute_mean() const { return (total_*10+used_/2)/used_; }
+  int minute_mean() const { return (total_*10+used_/2)/used_ + offset_tenths()*10; }
   int fast_mean() const {
     std::array<int16_t,15> values{};
     for (int i=0;i<15;++i) values[i]=ago(i+1);
     std::sort(values.begin(),values.end());
     int sum=0;
     for (int i=2;i<13;++i) sum+=values[i];
-    return (sum*10+5)/11;
+    return (sum*10+5)/11 + offset_tenths()*10;
   }
+  DeskOffsets offsets_;
   HeatResponse local_response_{};
   static constexpr int window=180;
   int available_=0;
@@ -394,6 +413,6 @@ class RoomControl {
   bool sync_needed_ = true, resting_ = false;
 };
 
-inline RoomControl regulator{RoomProbe::desk_offset_tenths};
+inline RoomControl regulator{desk_offsets};
 
 }  // namespace thermostat

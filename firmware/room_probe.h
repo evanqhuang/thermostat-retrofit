@@ -11,11 +11,19 @@ namespace thermostat {
 // Store the reference voltage and thermometer reading together, in mV and 0.1 F.
 using RoomReference = std::array<uint16_t, 2>;
 
+// Signed tenths F. The closed desk baseline is relative to the matched
+// wall probe. Only the window shift is relative to that baseline.
+struct DeskOffsets {
+  int baseline;
+  int open_shift;
+
+  constexpr int window_offset(bool open) const { return open ? open_shift : 0; }
+  constexpr int from_wall(bool open) const { return baseline + window_offset(open); }
+};
+inline constexpr DeskOffsets desk_offsets{24, -36};
+
 class RoomProbe {
  public:
-  // Location correction in tenths F. The wall match stays in its original units.
-  static constexpr int desk_offset_tenths = -12;
-
   void sample(float volts, uint32_t now) {
     last_sample_ = now;
     const int mv = volts >= 0 && volts <= 3.6f ? std::lround(volts * 1000) : -1;
@@ -39,21 +47,21 @@ class RoomProbe {
     return temperature(mv, ref);
   }
 
-  std::optional<int> desk_tenths(const RoomReference &ref, uint32_t now) const {
+  std::optional<int> desk_tenths(const RoomReference &ref, uint32_t now, int offset) const {
     auto wall = calibrated_tenths(ref, now);
-    if (wall) *wall += desk_offset_tenths;
+    if (wall) *wall += offset;
     return wall;
   }
 
   // Status, mV, adjusted room temperature (blank on fault), original reference.
-  std::string report(const RoomReference &ref, uint32_t now) const {
+  std::string report(const RoomReference &ref, uint32_t now, int offset) const {
     const int mv = read_mv(now);
     const char *status = matched(ref) ? "matched" : "estimate";
     std::string temp;
     if (mv < 0) status = "unavailable";
     else if (mv < min_mv) status = "low";
     else if (mv > max_mv) status = "high";
-    else if (auto value = matched(ref) ? desk_tenths(ref, now) : temperature(mv, ref))
+    else if (auto value = matched(ref) ? desk_tenths(ref, now, offset) : temperature(mv, ref))
       temp = std::to_string(*value);
     else status = "range";
     return std::string(status) + "," + std::to_string(mv) + "," + temp + "," +

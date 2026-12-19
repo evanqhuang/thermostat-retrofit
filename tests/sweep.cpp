@@ -14,7 +14,7 @@ int main(){
     const auto first=c.decide(p,map,g,pos,2983,30100,fast,fast,true,nullptr);
     ++n;
     if(first){
-      assert(*first==0 || (*first>=position_for(67,2983) && *first<=position_for(78,2983)));
+      assert(*first==0 || (*first>=position_for(67,2983) && *first<=position_for(80,2983)));
       if(*first>pos)assert(fast<=g*100-50 && p[2]>0);
     }
     if (g<=61) assert(!p[2] && first.value_or(pos)==0);

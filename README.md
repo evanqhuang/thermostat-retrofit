@@ -11,13 +11,13 @@ An ESP32 drives a printed rack and pinion to move the temperature lever on a mec
 3. The [optical retrofit guide](Retrofit/START-HERE.md) covers optional mechanical parts. The firmware counts motor steps and does **not** read optical switches or home the rack. Supervise calibration and check for slipping.
 4. Follow the [ESPHome setup guide](firmware/thermostat-retrofit-setup.md) for wiring, local secrets, flashing, and calibration. Keep the controls on a trusted network. Anyone with network access can move the dial.
 
-Auto Heat uses a 15-second window. At a 72°F target it ends a request at 72.5°F and can restart at 71.5°F or below when the room is level or cooling. The controller records the rise after each completed observation for display only. It cannot sense whether the heater actually switched. Startup takes at least 30 seconds. Once the rack is idle, the controller can request heat again as soon as its temperature and trend checks pass. A new request interrupts the five-minute learning period.
+Auto Heat uses a 15-second window and can move the dial to the calibrated 80°F mark. Slow or absent warming does not stop a request or trigger a timed retry. At a 72°F target it ends a request at 72.5°F and can restart at 71.5°F or below when the room is level or cooling. The controller records the rise after each completed observation for display only. It cannot sense whether the heater actually switched. Startup takes at least 30 seconds. Once the rack is idle, the controller can request heat again as soon as its temperature and trend checks pass. A new request interrupts the five-minute learning period.
 
 ### Settings to check before flashing
 
-The room display and normal Auto control subtract 1.2°F from the calibrated wall reading to estimate desk temperature. Check the [probe adjustment](firmware/room_probe.h) against a thermometer where you sit.
+The closed-window desk baseline is 2.4°F above the matched wall probe. The room display, Auto and graph use a window offset of 0°F when closed and −3.6°F when open. These estimates are specific to this installation. Check the [probe adjustments](firmware/room_probe.h) against a thermometer where you sit.
 
-[Window Open](firmware/thermostat-retrofit-setup.md#window-open) uses the wall reading and a weather observation to estimate the draft at the desk. When you enable it, the browser contacts weather.gov for station KDCA. For a different location, change the station in [control.js](firmware/control.js) and review the [draft estimate](firmware/window_mode.h). The temporary boost is capped at 2°F.
+[Window Open](firmware/thermostat-retrofit-setup.md#window-open) works locally at any Auto Heat target. The switch changes the desk reading and keeps the selected target. You can toggle it during a heat request. It stays on through manual target edits until you switch it off or the schedule changes.
 
 ## Tuning the mechanism
 
@@ -28,3 +28,11 @@ Use [backlash compensation](firmware/thermostat-retrofit-setup.md#backlash-compe
 ## Firmware checks
 
 Run `sh tests/run.sh` from the repository root with a C++17 compiler and Node.js. These simulations cover timing, calibration bounds for automatic moves, sensor faults, learning, and history storage. They do not operate the device.
+
+To check the dashboard with simulated readings, install Google Chrome and the Python Playwright package. Run these commands from the repository root.
+
+```sh
+python3 tests/history_graph.py
+python3 tests/time_to_target.py
+python3 tests/window_offsets.py
+```
